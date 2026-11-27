@@ -4,6 +4,111 @@
 
 本页保留面向贡献者的实现细节，避免项目主页变成开发记录。
 
+## Streamlit Web UI（P4-A）
+
+### 边界与执行
+
+独立 `ui` 可选依赖声明 `streamlit>=1.67,<2`，本次验证为 Streamlit 1.67.0 / Python
+3.12.8。CLI 核心安装不要求 Streamlit。在仓库根目录运行
+`python -m streamlit run app/ui/streamlit_app.py`。跟踪的 `.streamlit/config.toml`
+绑定 localhost、关闭使用遥测并隐藏框架异常详情；`.streamlit/secrets.toml` 已忽略，
+MVP 不提供浏览器凭据存储。原 `web` / `requirements.txt` 仍指向旧版 Gradio 演示。
+
+`app/ui/streamlit_app.py` 负责英文页面及会话回调；不依赖 Streamlit 的
+`app/ui/adapter.py` 负责输入、预检、显式执行及安全展示映射。通过现有
+`StockMindAgent.run()` 保留 State 的状态/错误，使用注册工具及确定性 Finalize，
+不会直接调用模型生成结论。旧 Gradio 的 `report_to_markdown` 提取为
+`app/reporting/markdown.py`；旧入口仍传入原有中英文 Demo 免责声明，Streamlit 使用
+通用研究免责声明。这是共享展示函数，不是第二套报告生成器。
+
+Demo 每次新建 `build_demo_model(symbol)`，显式绑定 `MockMarketDataProvider` 工具。
+完整执行图中的 15 次固定工具调用，不代表自主 LLM 工具选择。合成数据按传入代码生成，
+不是给 AAPL 报告重新贴标签。仅接受已有美股/沪深代码语法，保留前导零；Mock 的 USD
+数据不代表对应市场，不能证明 A 股真实性。现金流性质未知时 DCF 不可用，因此 Demo
+标为部分完成。环境中的模型/数据源设置不能把 Demo 转换为真实请求。
+
+Real 复用已有 `SmokeConfig.from_environment` 与 `preflight` 做本地配置检查，随后
+调用 `get_chat_model`、`get_data_provider`、`build_tools` 和 `StockMindAgent`，
+不调用 Smoke Runner 或修改 P2 评分。页面明确选择 yfinance / AkShare，A 股六位
+代码必须选择 AkShare。读取仓库 `.env` 不覆盖服务端环境；使用已有
+`STOCKMIND_LLM_PROVIDER`、`STOCKMIND_LLM_MODEL` 和对应的 `OPENAI_API_KEY` /
+`ANTHROPIC_API_KEY`。OpenAI-compatible URL 优先使用 `OPENAI_API_BASE`，其次
+`OPENAI_BASE_URL`；Anthropic 使用 `ANTHROPIC_BASE_URL`。预检拒绝 URL 内嵌凭据、
+不支持的选项、缺少依赖/Key 及无效执行上限。
+
+Real 默认最多 8 轮、总 deadline 60 秒、LLM 20 秒、工具 15 秒、每次 LLM 最多
+1,024 输出 token。已有 `STOCKMIND_MAX_ITERATIONS`、`STOCKMIND_RUN_TIMEOUT_SECONDS`、
+`STOCKMIND_LLM_TIMEOUT_SECONDS`、`STOCKMIND_TOOL_TIMEOUT_SECONDS` 可在 SmokeConfig
+现有边界内覆盖这些值（1–12 轮，时间分别最多 300/120/60 秒）。UI 显式关闭 SDK 和
+工具自动重试，不新增 UI 重试循环，CLI 默认重试行为不变。Token 上限不是金额上限。
+Real 每次提交都需要重新确认潜在费用；页面初始化和输入变更不发送请求。
+
+### Session State、来源与错误
+
+按钮回调记录股票/模式/Provider/同意状态，生成唯一提交 ID。`execute_once` 在调用
+Agent 前消耗该 ID，并使用会话内 busy 标记，普通 rerun 不会再次执行。页面重置同意
+选项，执行前及设置变化时清除旧结果，仅把清理后的展示结构存入 Session State。每次
+运行使用全新的内存 checkpoint 和 trace；没有共享报告/Agent 缓存、数据库、后台队列
+或跨会话可变运行状态。UI 执行关闭 LangSmith tracing，环境中的 trace 目录设置也不
+会生成原始追踪文件。取消不会被作为普通异常吞掉，`finally` 释放 busy 标记。
+
+映射复用 `evidence_checks` 对照生产 assembler，包括 ticker 和有限数值检查，不一致
+的报告被隐藏。Real 模式拒绝 Mock 观测。指标来自 `key_metrics`；MA/MACD 保留在原有
+技术叙述中。货币、来源、`data_period`、`as_of`、获取 `timestamp` 来自首个匹配观测，
+不猜测市场或使用当前时钟填充。报告生成时间单独标注。来源从实际观测读取，工具执行
+尝试来自 TraceCollector，而不是仅凭模型请求；尝试记录不等于成功取得数据。
+
+原 Agent 终止状态原样保留。UI 区分正常完成、部分数据、上游受限、配置/确认阻断、
+无效代码、无数据以及失败/超时。`finished` 伴随缺少指标/章节或已处理工具错误时标为
+部分完成；限流明确标为受限。缺少证据或报告组装失败不会标为成功。`error`、`timeout`、
+`max_iterations` 下仍可显示已验证的部分报告，但附带本次执行未正常完成的提示。
+
+原始异常转换为固定文案；展示副本（含 uncertainty）中清理原始错误子串、环境密钥、
+凭据模式和 URL，不改变原始 Agent 报告契约。保留来源名称和日期，MVP 不提供可点击的
+来源 URL。缺失字段保持不可用，不替换为零。Provider 限流保护仍局限于单实例，每次
+手动新运行会新建实例，因此限流后应等待，不应连续提交。同步上游请求可能在异步取消
+后继续运行；P4-A 不新增可强制取消的 worker。
+
+### 验证与 Review
+
+P4-A 验证日期 2026-11-27。适配层和官方 AppTest 页面测试均使用离线边界与 socket
+阻断，覆盖代码语法/前导零、模式隔离、异常环境默认值、缺少 Key/同意、Stub 边界下的
+真实 Agent 入口、来源/ticker/数值一致性、错误/部分/无数据报告、渲染器兼容性、会话
+隔离、逐次确认、rerun、旧结果清除及取消传播。完整套件同时覆盖已有 Agent、Provider、
+报告、Checkpoint、timeout 和 P2 评估行为。
+
+- `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_ui_adapter.py tests/test_streamlit_ui.py -v -p no:cacheprovider`：
+  **64 passed、0 failed、0 skipped**（3.39 秒），包含 53 项适配层及 11 项 AppTest。
+- 相关 Agent/Provider/报告/可靠性加固测试：**226 passed**（3.76 秒）。
+- `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider`：
+  **443 passed、0 failed、0 skipped**（21.79 秒）；本次未出现 repeatability 失败。
+- `PYTHONPYCACHEPREFIX=/tmp/stockmind-p4a-pycache .venv/bin/python -m compileall -q app tests web`：
+  退出 0。仅因工作区沙箱权限将缓存重定向至临时目录。
+- `python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4a-benchmark`：
+  `completed_with_unsupported`；基线完成/grounding 12/12，macro P/R/F1 1.0；
+  可靠性 11 pass / 0 fail / 1 unsupported，安全终止 10/10，恢复 7/8，安全违规 0。
+  这些均为离线脚本检查。
+- 实际仓库服务命令：`PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m streamlit run app/ui/streamlit_app.py --server.port 8507`。
+  健康接口与首页均 HTTP 200，健康响应 `ok`；验证后已停止进程。文档默认端口仍为 8501。
+- 最终空白与范围核对：`git diff --check`；未修改核心 Workflow、Provider、金融公式、
+  报告 Schema 或 P3-D 验收记录。
+
+首轮页面测试 **10 passed、1 failed**，原因是测试使用了当前 AppTest 不提供的
+`filtered_state` 属性；改为公开成员检查接口，没有弱化行为断言。增加四项边界检查前的
+首次完整回归为 **439 passed**（22.66 秒），该次未出现 P2 repeatability 间歇性失败。
+首次启动被沙箱端口权限阻断；授权后 localhost 服务成功启动，健康接口 `ok`、首页
+HTTP 200。AppTest 是模拟页面测试，不是人工浏览器访问。浏览器自动化工具不可用，
+视觉/人工浏览器 Review 仍待完成。没有调用真实金融 API 或 LLM。
+
+当前仅完成 P4-A 实现/离线验证。[P3-D 原验收记录](validation/p3-d-real-provider-acceptance.md)
+保持不变：AAPL 价格/历史及 600519 价格 PASS，600519 历史受东方财富限流 BLOCKED，
+真实限流异常分类 PASS。P3-E 真实 LLM Agent E2E 尚未执行/验收，真实财务和新闻仍待验证。
+未部署云端，也未实现生产多用户/认证或持久研究历史。P4-B/P4-C/P5 只是后续计划。
+
+人工 Review：启动页面，运行 AAPL Demo，检查部分完成、来源及不可用 DCF；rerun/
+展开报告时不得新增工具执行；改为 MSFT 时旧报告应清空。无 Key 时切换 Real，按钮应保持
+禁用。再测试无效代码。真实付费 E2E 需要另行配置凭据、同意并验收，不计为 P4-A 离线通过。
+
 ## Provider 兼容性与限流（P3-C）
 
 ### 确认的根因与本地接口检查
@@ -357,21 +462,21 @@ FCFE 不请求也不扣减净债务。
 
 `pyproject.toml` 是依赖版本的统一来源，核心依赖保持不变。可选组分别为测试
 （`dev`：pytest）、持久化（`sqlite`：aiosqlite 和 langgraph-checkpoint-sqlite）、
-界面（`web`：Gradio）及金融数据源（`real-data`：yfinance 和 AkShare）。
+界面（`ui`：Streamlit；`web`：旧版 Gradio）及金融数据源（`real-data`：yfinance 和 AkShare）。
 
 ```bash
 pip install -e .                 # 仅核心功能
-pip install -e ".[dev,sqlite]"   # 完整离线测试与 checkpoint 示例
+pip install -e ".[dev,sqlite,ui]"   # 完整离线测试与 checkpoint 示例
 pip install -e ".[web]"          # Gradio UI
 pip install -e ".[real-data]"    # 可选金融数据源
 ```
 
 SQLite 最低版本 aiosqlite 0.22.1、langgraph-checkpoint-sqlite 3.1.3 与本次验证使用的
-现有环境一致。单独安装 `dev` 不会安装 SQLite，完整测试的安装命令显式选择两个组。
+现有环境一致。单独安装 `dev` 不会安装 SQLite，完整测试还需选择 `ui` 以运行 AppTest。
 `requirements.txt` 保留为仓库根目录下的部署安装入口，内容引用 `.[web]`，不重复维护
 包版本。使用该入口需要完整项目（包括 `pyproject.toml`），不能只复制 requirements 文件。
 
-Web UI 始终构造脚本模型，API Key 不改变模式。数据默认为 Mock，管理员的 Provider
+旧版 Gradio Web UI 始终构造脚本模型，API Key 不改变模式。数据默认为 Mock，管理员的 Provider
 配置仍然生效，报告保留来源标记。真实 LLM 使用 `examples/research.py`，需匹配的
 Provider、模型和 API Key，Provider 可能收费。浏览器交互与外部托管需另行验证。
 

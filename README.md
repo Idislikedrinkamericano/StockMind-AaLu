@@ -20,8 +20,13 @@ Finalize uses the deterministic assembler directly, with no additional LLM call.
 Research-stage LLM reasoning and tool selection remain active; LLM prose or
 schema-valid JSON is not evidence on its own.
 
+Current stage: **P4-A Web UI MVP**, with offline validation. [P3-D](docs/validation/p3-d-real-provider-acceptance.md)
+is partially accepted; real LLM Agent E2E (P3-E) has not been accepted.
+
 ## Features
 
+- Streamlit research workspace with explicit offline Demo / confirmed Real modes,
+  evidence-based reports, source metadata and partial/failure states.
 - ReAct-style workflow with bounded iterations, tool retries, and LLM, tool,
   and whole-run timeouts; duplicate requests within a run are skipped.
 - Unrecovered LLM exceptions retain an `error` status while returning a safe
@@ -64,6 +69,7 @@ LangGraph ReAct workflow ──► LLM reasoning / tool selection
 | `app/reporting` | Evidence-grounded report assembly and safe no-data output |
 | `app/schemas` | Pydantic contracts for reports and observations |
 | `app/observability` | Trace and cost-observation utilities |
+| `app/ui` | Optional Streamlit page and testable Agent adapter |
 
 The LLM interprets available observations and requests tools. It does not own
 financial calculations, and a tool failure becomes unavailable data rather than
@@ -76,13 +82,13 @@ Requires Python 3.11 or newer.
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev,sqlite]"
+pip install -e ".[dev,sqlite,ui]"
 cp .env.example .env
 ```
 
-This installs the core package, test tools, and SQLite checkpoint support for
-the full test suite. For core-only use, run `pip install -e .`. Optional groups
-are `dev` (tests), `sqlite` (persistent checkpoints), `web` (Gradio), and
+This installs the core package, test tools, SQLite checkpoints and Streamlit for
+the full offline test suite. For core-only use, run `pip install -e .`. Optional groups
+are `dev` (tests), `sqlite` (persistent checkpoints), `ui` (Streamlit), `web` (legacy Gradio), and
 `real-data` (financial providers), all declared in `pyproject.toml`.
 
 `mock` is the default data provider. It is deterministic and simulated, not
@@ -162,12 +168,10 @@ explicit legacy-name fallback applies only when the new function is absent.
 Recognized rate limits stop automatic retries and further requests to that source
 on the same Provider instance; Smoke outcomes retain the failure.
 
-**Live verification is pending:** the user reported a successful real yfinance
-AAPL five-day history request; it was not rerun in this phase. A-share live data
-remains unverified following an Eastmoney rate limit, and real LLM E2E validation
-is still blocked by missing credentials. No live requests were made for P3-C.
-See [Provider compatibility and limits](docs/engineering-notes.md#provider-compatibility-and-rate-limits-p3-c).
-
+**Recorded real-provider acceptance (P3-D):** AAPL price/history and 600519 price
+passed; 600519 history was blocked by Eastmoney rate limiting. Real LLM Agent
+E2E remains unverified. P4-A uses offline tests only and does not repeat or extend
+those live acceptance claims. See the [unchanged acceptance record](docs/validation/p3-d-real-provider-acceptance.md).
 
 ### Async Checkpoint Demo
 
@@ -179,16 +183,49 @@ Requires the `sqlite` extra. Runs two fresh Scripted Demo sequences with explici
 Mock tools and a shared SQLite thread. It preserves checkpoint messages; it does
 not demonstrate autonomous follow-up reasoning or interrupted-run resume.
 
-### Scripted Web Demo
+### Streamlit Web UI
+
+From the repository root, with the virtual environment activated:
+
+```bash
+pip install -e ".[ui]"
+python -m streamlit run app/ui/streamlit_app.py
+```
+
+Open `http://127.0.0.1:8501`. The initial page contains no analysis. Enter a supported
+US symbol or six-digit Shanghai/Shenzhen code (leading zeros are preserved),
+then click **Run Analysis**. Default **Demo Mode** runs the existing fixed scripted
+model, Mock Provider and complete LangGraph workflow with no keys or real requests.
+Synthetic data is generated for the supplied symbol, never relabelled from another
+stock; it uses USD even for A-share codes and is not market-specific. Missing DCF
+remains unavailable, so a Demo can correctly show **Partially completed**.
+
+**Real Mode:** install `pip install -e ".[ui,real-data]"`. Configure
+`STOCKMIND_LLM_PROVIDER` (`openai` / `anthropic`), `STOCKMIND_LLM_MODEL` and the
+matching `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` in the server environment or local
+`.env` (read without overriding environment variables). Optional endpoints use
+`OPENAI_BASE_URL` / `OPENAI_API_BASE` or `ANTHROPIC_BASE_URL`. Restart after changes.
+Select yfinance or AkShare in the sidebar; A-share codes require AkShare. Review
+the displayed limits and confirm potential charges **for each run**, then click
+the button. Missing configuration blocks execution; there is no Mock fallback.
+
+The page shows summary, market/technical/financial data, risks, provenance and the
+full existing report. Retrieval time is separate from market `as_of`; missing
+values stay unavailable. Results are session-local; edits clear the previous
+report, and ordinary reruns do not resubmit. Rate limits, timeouts and partial data
+remain visible. No live LLM UI acceptance, deployment or production multi-user
+support is claimed. See [UI architecture and checks](docs/engineering-notes.md#streamlit-web-ui-p4-a).
+
+### Legacy Scripted Web Demo (Gradio)
 
 ```bash
 pip install -e ".[web]"
 python app.py
 ```
 
-Open `http://127.0.0.1:7860`. The Web UI uses a fixed tool sequence with Mock data
+Open `http://127.0.0.1:7860`. This legacy UI uses a fixed tool sequence with Mock data
 by default. It has no real LLM mode switch; adding an API key does not enable one.
-Use the research CLI above for a real LLM agent. Platforms requiring a
+Use Streamlit Real Mode or the research CLI above for a real LLM agent. Platforms requiring a
 requirements file can run `pip install -r requirements.txt` from the repository
 root; that file delegates to `.[web]`.
 
@@ -221,6 +258,7 @@ use `--suite reliability`, with optional `--output results.json`. See
 - pandas, NumPy, and matplotlib
 - OpenAI or Anthropic integrations (optional)
 - yfinance or AkShare data providers (optional)
+- Streamlit (optional UI); Gradio (legacy demo)
 - pytest
 
 ## Current Limitations

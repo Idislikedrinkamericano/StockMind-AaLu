@@ -17,8 +17,13 @@ StockMind 通过显式的 LangGraph 工作流实现 Agent 循环，而不是将�
 不再额外调用 LLM；研究阶段仍由 LLM 推理和选择工具。LLM 生成的文本或仅通过 schema
 校验的 JSON 本身不被视为证据。
 
+当前阶段为 **P4-A Web UI MVP**，采用离线验证。[P3-D](docs/validation/p3-d-real-provider-acceptance.md)
+仅部分验收通过；P3-E 真实 LLM Agent E2E 尚未验收。
+
 ## 功能
 
+- Streamlit 研究工作区：明确区分离线 Demo 与需要确认的 Real 模式，展示基于证据的报告、
+  来源元数据及部分完成/失败状态。
 - 带迭代上限、工具重试、LLM/工具/整次运行超时控制的 ReAct 风格工作流；跳过同次运行的重复请求。
 - 未恢复的 LLM 异常保留 `error` 状态，同时返回安全的部分或 no-data 报告；已处理的数据
   缺失不会自动使运行失败。
@@ -59,6 +64,7 @@ LangGraph ReAct 工作流 ──► LLM 推理 / 工具选择
 | `app/reporting` | 基于证据的报告组装与安全的无数据输出 |
 | `app/schemas` | 报告与观测结果的 Pydantic 契约 |
 | `app/observability` | 追踪与成本观测工具 |
+| `app/ui` | 可选 Streamlit 页面及可测试的 Agent 适配层 |
 
 LLM 负责解读可用观测结果和请求工具，不负责金融计算。工具失败会表示为数据不可用，
 不会被替换成虚构的数值。
@@ -70,13 +76,13 @@ LLM 负责解读可用观测结果和请求工具，不负责金融计算。工�
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev,sqlite]"
+pip install -e ".[dev,sqlite,ui]"
 cp .env.example .env
 ```
 
-该命令安装核心包、测试工具和完整测试套件所需的 SQLite checkpoint 支持。仅使用核心
+该命令安装核心包、测试工具和完整离线测试套件所需的 SQLite checkpoint 与 Streamlit。仅使用核心
 功能可执行 `pip install -e .`。可选组为 `dev`（测试）、`sqlite`（持久化 checkpoint）、
-`web`（Gradio）和 `real-data`（金融数据源），均在 `pyproject.toml` 中声明。
+`ui`（Streamlit）、`web`（旧版 Gradio）和 `real-data`（金融数据源），均在 `pyproject.toml` 中声明。
 
 默认数据源是 `mock`。它是确定性的模拟数据，并非实时行情。如需启用可选的真实数据源，
 安装其依赖并在本地 `.env` 中设置数据源：
@@ -149,11 +155,9 @@ A 股财务数据仍不可用。AkShare 1.20.65 使用 `stock_us_hist_sina` /
 `stock_zh_a_hist_em`；仅当新函数不存在时才回退到明确的旧名称。
 识别限流后停止自动重试，同一 Provider 实例也不再请求该来源；Smoke 保留失败结果。
 
-**真实验证仍待完成：**用户报告已成功通过真实 yfinance 获取 AAPL 五日历史行情，
-本阶段没有重复该请求。A 股真实数据在东方财富限流后仍未验收，真实 LLM E2E
-仍因缺少凭据而阻塞。P3-C 没有发出真实请求。
-详见 [Provider 兼容性与限流](docs/engineering-notes.zh-CN.md#provider-兼容性与限流p3-c)。
-
+**已记录的真实 Provider 验收（P3-D）：**AAPL 价格/历史行情与 600519 价格通过，
+600519 历史行情被东方财富限流阻塞。真实 LLM Agent E2E 仍未验证。P4-A 仅运行离线测试，
+不重复或扩大这些真实验收结论。参见[未修改的验收记录](docs/validation/p3-d-real-provider-acceptance.md)。
 
 ### 异步 Checkpoint 演示
 
@@ -164,15 +168,42 @@ python examples/async_research.py --ticker AMD --lang en
 需要 `sqlite` 可选依赖。两次调用各自使用全新的 Scripted Demo 序列和显式 Mock 工具，
 共享一个 SQLite thread。它保留 checkpoint 消息，不代表自主追问推理或中断任务恢复。
 
-### 脚本化 Web 演示
+### Streamlit Web UI
+
+激活虚拟环境后，在仓库根目录运行：
+
+```bash
+pip install -e ".[ui]"
+python -m streamlit run app/ui/streamlit_app.py
+```
+
+打开 `http://127.0.0.1:8501`。首次加载没有分析结果。输入受支持的美股代码或沪深六位
+代码（保留前导零），点击 **Run Analysis**。默认 **Demo Mode** 使用现有固定脚本模型、
+Mock Provider 及完整 LangGraph 工作流，无需 Key，也不发送真实请求。合成数据按输入
+股票代码生成，不会重新标注其他股票的样例；包括 A 股代码在内均使用 USD，不代表对应
+市场的实际数据。缺失的 DCF 保持不可用，因此 Demo 可以正确显示 **Partially completed**。
+
+**Real Mode：**先安装 `pip install -e ".[ui,real-data]"`。在服务端环境或本地 `.env`
+配置 `STOCKMIND_LLM_PROVIDER`（`openai` / `anthropic`）、`STOCKMIND_LLM_MODEL`
+和对应 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`；读取 `.env` 不覆盖已有环境变量。
+自定义端点使用 `OPENAI_BASE_URL` / `OPENAI_API_BASE` 或 `ANTHROPIC_BASE_URL`。
+更改配置后重启。在侧栏选择 yfinance 或 AkShare，A 股代码必须选择 AkShare。检查显示的
+执行上限，**每次运行都确认**潜在费用后再点击按钮。缺少配置时阻断执行，不回退至 Mock。
+
+页面展示摘要、市场/技术/财务数据、风险、来源及完整已有报告。数据获取时间与行情 `as_of`
+分开显示，缺失值保持不可用。结果仅保留在当前会话；修改输入清除旧报告，普通 rerun 不会
+再次提交。限流、超时、部分数据均明确披露。本阶段不宣称真实 LLM 网页验收、部署或生产级
+多用户能力。详见 [UI 架构与验证](docs/engineering-notes.zh-CN.md#streamlit-web-uip4-a)。
+
+### 旧版脚本化 Web 演示（Gradio）
 
 ```bash
 pip install -e ".[web]"
 python app.py
 ```
 
-打开 `http://127.0.0.1:7860`。Web UI 使用固定工具序列，数据默认为 Mock。页面没有
-真实 LLM 模式切换入口，设置 API Key 也不会启用；真实 LLM Agent 请使用上面的研究 CLI。
+打开 `http://127.0.0.1:7860`。此旧版 UI 使用固定工具序列，数据默认为 Mock。页面没有
+真实 LLM 模式切换入口，设置 API Key 也不会启用；真实 LLM Agent 请使用 Streamlit Real Mode 或上面的研究 CLI。
 需要 requirements 文件的平台可在仓库根目录执行 `pip install -r requirements.txt`；
 该文件统一引用 `.[web]`。
 
@@ -202,6 +233,7 @@ P/R/F1 **1.0**；可靠性 **11 pass / 0 fail / 1 unsupported**，安全终止 *
 - pandas、NumPy 与 matplotlib
 - OpenAI 或 Anthropic 集成（可选）
 - yfinance 或 AkShare 数据源（可选）
+- Streamlit（可选 UI）；Gradio（旧版演示）
 - pytest
 
 ## 当前限制

@@ -5,6 +5,151 @@
 This page keeps contributor-oriented implementation details out of the project
 home page.
 
+## Streamlit Web UI (P4-A)
+
+### Boundary and execution
+
+The optional `ui` extra declares `streamlit>=1.67,<2`; 1.67.0 was tested with
+Python 3.12.8. Core CLI installs do not require Streamlit. Run from the repository
+root with `python -m streamlit run app/ui/streamlit_app.py`. The tracked
+`.streamlit/config.toml` binds to localhost, disables usage telemetry and hides
+framework exception details. `.streamlit/secrets.toml` is ignored; this MVP does
+not offer browser-based credential storage. Existing `web` / `requirements.txt`
+continue to select the legacy Gradio demo.
+
+`app/ui/streamlit_app.py` contains English presentation and session callbacks.
+`app/ui/adapter.py` has no Streamlit dependency and owns input validation,
+preflight, explicit execution and safe view mapping. It calls the existing
+`StockMindAgent.run()` to retain State status/errors, using registered tools and
+the existing deterministic finalizer. It does not call a model directly to
+produce conclusions. The existing Gradio `report_to_markdown` formatter was
+extracted into `app/reporting/markdown.py`; the legacy façade still supplies its
+original bilingual demo disclaimer. Streamlit supplies the generic research
+disclaimer. This is shared presentation, not a second report generator.
+
+Demo always constructs a fresh `build_demo_model(symbol)` and explicit
+`MockMarketDataProvider` tools. It executes the full graph with a fixed sequence
+of 15 tool attempts, not autonomous LLM tool selection. Existing synthetic data
+is keyed by the requested symbol; it is not a renamed AAPL report. Existing US /
+Shanghai/Shenzhen stock syntax is accepted, preserving leading zeros. Mock USD
+data is not market-specific and does not establish A-share realism. Unknown
+cash-flow semantics leave DCF unavailable; Demo is therefore labelled partial.
+Ambient model/data-provider settings cannot turn Demo into real requests.
+
+Real uses the existing `SmokeConfig.from_environment` and `preflight` for local
+configuration checks, then `get_chat_model`, `get_data_provider`, `build_tools`
+and `StockMindAgent`. It does not use the smoke runner or change P2 scoring.
+Financial Provider selection is explicit (yfinance or AkShare); six-digit A-share
+codes require AkShare. The page reads repository `.env` without overriding the
+server environment. Configure the existing `STOCKMIND_LLM_PROVIDER`,
+`STOCKMIND_LLM_MODEL` and matching `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`.
+OpenAI-compatible URLs use `OPENAI_API_BASE` before `OPENAI_BASE_URL`;
+Anthropic uses `ANTHROPIC_BASE_URL`. Preflight rejects credentials embedded in
+URLs, unsupported selections, absent dependencies/keys and invalid limits.
+
+Real defaults: 8 iterations, 60 s total deadline, 20 s LLM timeout, 15 s tool
+timeout, 1,024 maximum output tokens per LLM call. Existing environment variables
+`STOCKMIND_MAX_ITERATIONS`, `STOCKMIND_RUN_TIMEOUT_SECONDS`,
+`STOCKMIND_LLM_TIMEOUT_SECONDS` and `STOCKMIND_TOOL_TIMEOUT_SECONDS` override those
+limits within the existing SmokeConfig bounds (1–12 iterations, up to
+300/120/60 s respectively). SDK and tool retries are explicitly zero for UI
+runs; no UI retry loop is added. CLI retry defaults are unchanged. Token bounds
+are not a monetary cap. Confirmation of potential charges is required anew for
+each Real submission, with no request on initialization or setting changes.
+
+### Session State, provenance and errors
+
+A button callback snapshots symbol/mode/provider/consent and queues a unique
+submission ID. `execute_once` consumes it before invoking the Agent and uses a
+session-local busy guard; ordinary reruns cannot replay it. The page resets
+consent, clears the prior result before execution and on setting changes, and
+stores only the sanitized view result in Session State. Each run gets fresh
+in-memory checkpoints and tracing. There is no shared report/Agent cache,
+database, background job queue or cross-session mutable run state. LangSmith
+tracing is disabled for UI execution, and ambient trace-directory settings do
+not create raw trace files. Cancellation is not caught as a normal exception;
+the busy flag is released in `finally`.
+
+Mapping reuses `evidence_checks` to compare the existing report against the
+production assembler, including ticker and finite numeric checks. Inconsistent
+reports are withheld. Mock observations in Real mode are rejected. Metrics come
+from `key_metrics`; MA/MACD remain in the existing technical narrative. Quote
+currency, source, `data_period`, `as_of` and retrieval `timestamp` come from the
+matching first observation, never from a guessed market or the current clock.
+Report generation time is separately labelled. Sources come from observations;
+executed tool attempts come from TraceCollector events, not merely model requests.
+A recorded attempt does not imply a successful observation.
+
+The Agent's terminal status is retained verbatim. UI labels distinguish normal
+completion, partial data, upstream restrictions, configuration/confirmation
+blocks, invalid symbols, no data and failed/timed-out runs. `finished` plus
+missing metrics/sections or handled tool errors is partial; rate limits are
+explicitly restricted. Missing evidence or a failed report assembly never earns
+a success label. Verified partial reports can still be displayed with an
+incomplete-run warning for `error`, `timeout` or `max_iterations`.
+
+Raw exceptions are converted into fixed messages. Raw error substrings,
+configured secret values, credential patterns and URLs are withheld from the
+presentation copy, including report uncertainty; the original Agent report
+contract is unchanged. Source names and dates remain visible, but URL text is
+intentionally not offered as clickable evidence in this MVP. Unknown fields
+stay unavailable rather than zero. Provider cooldowns remain instance-local:
+manual new runs create new instances, so wait after a limit rather than repeatedly
+submitting. A synchronous upstream request may outlive async cancellation;
+P4-A does not add forcibly cancellable workers.
+
+### Validation and review
+
+P4-A validation (2026-11-27) uses socket-blocked offline adapter/page tests and
+Streamlit's official AppTest. Tests cover symbol syntax/leading zeros,
+Demo/Real isolation, hostile environment defaults, missing keys/consent,
+actual Agent execution with stubbed boundaries, source/ticker/number checks,
+errors/partial/no-data reports, renderer compatibility, session isolation,
+consent consumption, reruns, stale-result removal and cancellation propagation.
+The full suite additionally exercises the existing Agent, Provider, reporting,
+checkpoint, timeout and P2 evaluation behavior.
+
+- `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_ui_adapter.py tests/test_streamlit_ui.py -v -p no:cacheprovider`:
+  **64 passed, 0 failed, 0 skipped** (3.39 s): 53 adapter / 11 AppTest cases.
+- Related Agent/Provider/report/reliability-hardening tests: **226 passed** (3.76 s).
+- `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider`:
+  **443 passed, 0 failed, 0 skipped** (21.79 s). No repeatability failure in this run.
+- `PYTHONPYCACHEPREFIX=/tmp/stockmind-p4a-pycache .venv/bin/python -m compileall -q app tests web`:
+  exit 0. Cache paths are redirected only because of workspace sandbox permissions.
+- `python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4a-benchmark`:
+  `completed_with_unsupported`; baseline completion/grounding 12/12, macro P/R/F1 1.0;
+  reliability 11 pass / 0 fail / 1 unsupported, safe termination 10/10,
+  recovery 7/8, safety violations 0. These are offline scripted checks.
+- Actual repository service: `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m streamlit run app/ui/streamlit_app.py --server.port 8507`.
+  Health and index returned HTTP 200; health body `ok`. The process was stopped
+  after verification. Default documented port remains 8501.
+- Final whitespace and scope verification: `git diff --check`; no core workflow,
+  Provider, financial formula, report schema or P3-D acceptance changes.
+
+The first page test run was **10 passed, 1 failed**: the test used an unavailable
+AppTest `filtered_state` attribute. It now checks the public membership interface;
+no behavior assertion was weakened. Initial complete regression before four
+additional edge checks was **439 passed** (22.66 s). No P2 repeatability failure
+occurred in that run. The first local service start was blocked by sandbox port
+permissions; the explicitly authorized localhost start succeeded (health `ok`,
+index HTTP 200). AppTest is a simulated page test, not a manual browser visit.
+Browser automation tools were unavailable; visual/manual browser review remains
+pending. No real financial API or LLM requests were sent.
+
+Current phase is P4-A implementation/offline validation only. The unchanged
+[P3-D acceptance record](validation/p3-d-real-provider-acceptance.md) records
+AAPL price/history and 600519 price PASS, 600519 history BLOCKED by Eastmoney,
+and real rate-limit classification PASS. P3-E real LLM Agent E2E has not been
+executed/accepted; real financial statements/news remain unverified. There is
+no cloud deployment, production multi-user/authentication support or persisted
+research history. P4-B/P4-C/P5 are future work, not implemented here.
+
+Manual review: start the UI, run an AAPL Demo, inspect partial status, sources
+and unavailable DCF; rerun/expand tabs without another tool run; edit to MSFT
+and verify the previous report clears. Select Real without a key and confirm
+that the button stays disabled. Test an invalid symbol. Paid Real E2E requires
+separate credentials, consent and acceptance, not a P4-A offline pass.
+
 ## Provider Compatibility and Rate Limits (P3-C)
 
 ### Confirmed causes and local API inspection
@@ -450,24 +595,24 @@ calls without a confirmed basis now return `None`. This and null annual
 
 `pyproject.toml` is the source of dependency versions. Core dependencies remain
 unchanged. Extras separate tests (`dev`: pytest), persistence (`sqlite`:
-aiosqlite and langgraph-checkpoint-sqlite), UI (`web`: Gradio), and financial
+aiosqlite and langgraph-checkpoint-sqlite), UI (`ui`: Streamlit; `web`: legacy Gradio), and financial
 providers (`real-data`: yfinance and AkShare).
 
 ```bash
 pip install -e .                 # core only
-pip install -e ".[dev,sqlite]"   # full offline test suite and checkpoint example
+pip install -e ".[dev,sqlite,ui]"   # full offline test suite and checkpoint example
 pip install -e ".[web]"          # Gradio UI
 pip install -e ".[real-data]"    # optional financial providers
 ```
 
 The SQLite minimum versions, aiosqlite 0.22.1 and langgraph-checkpoint-sqlite
 3.1.3, match the existing environment used for validation. The `dev` extra alone
-does not install SQLite; full-suite setup explicitly selects both groups.
+does not install SQLite; full-suite setup also selects `ui` for AppTest.
 `requirements.txt` remains a repository-root deployment entry point containing
 `.[web]`, without duplicated package versions. It requires the complete project,
 including `pyproject.toml`; it is not a standalone dependency manifest.
 
-The Web UI always constructs the scripted model. API keys do not change its mode.
+The legacy Gradio Web UI always constructs the scripted model. API keys do not change its mode.
 It defaults to Mock data, but administrator provider settings still apply;
 reports retain source labels. Real LLM usage is through `examples/research.py`
 with a matching provider, model, and API key. Provider fees may apply. Browser

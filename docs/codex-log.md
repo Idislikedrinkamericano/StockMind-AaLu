@@ -3161,3 +3161,985 @@ request_failed/empty_data/invalid_data 等 Provider 错误；没有虚构数据�
 - 修改文件清单仍为上述 12 个文件。此前失败和中间通过结果不删除；
   本段 379 项是最终版本的完整结果。
 - 没有任何真实 API/LLM 调用，没有 --execute-real、Commit 或 Push。
+
+
+## 2026-11-27 — P4-A：Streamlit Web UI MVP（正式重新启动）
+
+### 完整原始开发 Prompt
+
+以下逐字保留本次附件中的完整 Prompt；不补造上次中断期间的执行记录。
+
+````markdown
+# StockMind P4-A — Streamlit Web UI MVP
+
+## 0. 项目背景与当前开发状态
+
+你现在负责 StockMind-AaLu 项目的 P4-A 开发。
+
+StockMind 是一个基于 Python、LangGraph 和 ReAct 架构的 AI 股票研究 Agent，已经实现金融数据获取、技术指标计算、基本面分析、估值、风险分析、结构化报告生成及离线评估体系。
+
+本次是 P4-A 的正式重新启动。上一次开发因 Codex usage limit 中断，人工检查确认没有留下任何代码修改。
+
+当前已知项目基线：
+
+- Branch: `main`
+- Last verified commit: `cbd4d14`
+- P0–P1：核心 Agent、数据质量控制、指标与估值安全机制已完成。
+- P2-A/B/C：离线评估、故障注入及 Benchmark 已完成。
+- P3-C：Provider Compatibility & Rate Limit Fix 已完成，379 个离线测试通过。
+- P3-D：真实 Provider 验收部分通过。
+- P3-E：真实 LLM Agent E2E 尚未验收。
+- P4-A：尚未实现。
+
+P3-D 的真实验收结果：
+
+- AAPL 真实价格：PASS。
+- AAPL 真实历史 OHLCV：PASS。
+- 600519 真实价格：PASS。
+- 600519 真实历史 OHLCV：BLOCKED，由东方财富上游限流导致。
+- 真实限流异常分类：PASS。
+- 真实 LLM Agent E2E：尚未执行。
+
+验收记录位于：
+
+`docs/validation/p3-d-real-provider-acceptance.md`
+
+请先检查当前 Git 状态、实际仓库结构及相关文档。以上信息是最近一次人工确认的基线，最终以当前仓库实际状态为准。
+
+本次请直接完成代码开发、测试及文档同步，不要仅提供设计方案。
+
+---
+
+## 1. 本阶段目标
+
+在不破坏现有 Agent 架构的前提下，为 StockMind 实现一个可运行、可测试、可展示的 Streamlit Web UI MVP。
+
+P4-A 的核心目标是让用户能够通过浏览器使用 StockMind，而不再局限于 CLI。
+
+后续阶段暂定为：
+
+- P4-A：Web UI MVP。
+- P4-B：交互体验、执行状态及报告可视化。
+- P4-C：Web UI 稳定性与产品化。
+- P5：部署与 v1.0.0 正式发布。
+
+本次仅实现 P4-A，不提前实现后续阶段。
+
+---
+
+## 2. 开发前检查
+
+开始修改代码前，请检查：
+
+- 当前 Git 状态及最近的 commit。
+- `pyproject.toml` 和依赖管理方式。
+- 现有 Agent 执行入口。
+- LangGraph Workflow 与 State。
+- CLI 调用方式。
+- LLM 配置与 Provider 工厂。
+- Market Data Provider 工厂。
+- 结构化报告 Schema。
+- 报告生成、渲染及输出逻辑。
+- 错误类型及异常传播机制。
+- 现有 Mock Provider、离线 Fixtures 和 Evaluation Cases。
+- 现有 Smoke Runner。
+- README 与 Engineering Notes。
+- 当前测试目录和测试约定。
+
+不要假设某个接口、字段、配置项或类已经存在。
+
+优先复用真实代码中已有的能力。
+
+如发现未提交的用户修改，不得覆盖、删除或回滚。
+
+---
+
+## 3. 开发原则
+
+- 优先复用现有 LangGraph Agent 和报告生成流程。
+- 不重写现有 Agent、Tools、Providers、Evaluation。
+- 不进行与 P4-A 无关的大规模重构。
+- 不引入 React、Next.js、Node.js 或独立后端。
+- UI 不得绕过 Agent 直接生成分析结论。
+- 不得虚构真实价格、新闻、财务数据、估值或分析结论。
+- 不得将 Mock 数据标记为真实市场数据。
+- 不修改已有 P3-D 验收结论。
+- 不要求真实 API Key 才能启动基础 UI。
+- 不自动执行付费 LLM 请求。
+- 本次开发和测试不得调用真实金融数据 API 或付费 LLM。
+- 不进行股票交易或下单操作。
+- 不擅自 commit 或 push。
+
+如果现有架构无法直接满足某项 UI 需求，应优先通过轻量适配层解决，而不是修改核心业务逻辑。
+
+---
+
+## 4. Web UI 页面设计
+
+使用 Streamlit 实现一个简洁、现代、专业的股票研究界面。
+
+界面以英文为主，符合个人 AI Engineering Portfolio 的展示需求。
+
+建议采用以下布局：
+
+- 顶部：产品名称、产品定位及当前运行模式。
+- 左侧 Sidebar：股票代码、运行模式及执行设置。
+- 主区域：分析状态、研究报告及数据来源。
+- 底部：免责声明。
+
+避免过度使用 emoji、装饰性组件和不必要的动画。
+
+不要为了视觉效果引入复杂 CSS 框架或额外前端技术栈。
+
+### 4.1 Header
+
+显示：
+
+- StockMind
+- AI-Powered Stock Research Agent
+- 当前运行模式：Demo / Real
+- 简短产品介绍
+
+免责声明：
+
+`For research and educational purposes only. Not financial advice.`
+
+### 4.2 Research Settings
+
+至少提供：
+
+- Stock Symbol 输入框。
+- Execution Mode 选择器。
+- Run Analysis 按钮。
+- 当前模式说明。
+
+股票代码必须进行基础校验与规范化。
+
+要求：
+
+- 支持现有 Provider 实际支持的美股代码。
+- 支持现有 Provider 实际支持的 A 股代码。
+- 保留 A 股代码的前导零，例如 `000001`。
+- 拒绝空输入和明显无效的输入。
+- 不擅自扩大市场支持范围。
+- 不因为页面初始化或输入变化自动执行 Agent。
+
+只有用户明确点击 Run Analysis 后，才允许开始对应的分析流程。
+
+### 4.3 Research Report
+
+主区域建议包含：
+
+- Analysis Status
+- Research Summary
+- Market Data
+- Technical Indicators
+- Fundamentals & Valuation
+- Risk Assessment
+- Sources & Limitations
+- Full Report
+
+页面首次加载时，应展示明确的空状态，而不是虚构示例分析结果。
+
+例如：
+
+`Run an analysis to view the research report.`
+
+可以使用 Streamlit 原生组件、Metric Cards、Tabs、Expanders 和 Markdown。
+
+所有实际展示字段必须来自现有结构化报告或真实离线样例。
+
+不存在的字段应显示：
+
+- Not available
+- Insufficient data
+- Not evaluated
+
+根据实际语义选择，不得自动填充为零。
+
+---
+
+## 5. Demo Mode
+
+Demo Mode 是 P4-A 的重要验收内容。
+
+默认使用 Demo Mode，确保用户无需 API Key 即可打开和体验基础 UI。
+
+### 5.1 实现要求
+
+优先复用：
+
+- 现有 Mock Provider。
+- 现有离线 Evaluation Fixtures。
+- 现有确定性报告生成流程。
+- 仓库已有的可验证离线样例。
+
+如果现有仓库无法在无 LLM 条件下执行完整 Agent：
+
+- 可以使用仓库中已有的静态报告样例。
+- 必须明确说明这是 Sample Report，而非实时 Agent 执行。
+- 如果不存在合适样例，应明确显示 Demo 暂不可用。
+- 不得为了制造完整 Demo 而虚构报告内容。
+
+### 5.2 安全要求
+
+Demo Mode 必须：
+
+- 不需要真实 API Key。
+- 不调用真实 LLM。
+- 不调用真实金融数据 Provider。
+- 不发送任何付费请求。
+- 不静默回退到 Real Mode。
+- 不依赖外部网络才能展示已有离线结果。
+
+所有 Demo 输出必须具有明显标识，例如：
+
+`Demo Mode — Offline sample data. Not live market data.`
+
+如果 Demo 仅支持固定股票或固定样例，必须明确限制输入或提示支持范围。
+
+不得把 AAPL 样例重新标记为 MSFT 或其他股票。
+
+不得把离线样例中的价格描述为当前市场价格。
+
+---
+
+## 6. Real Mode
+
+Real Mode 必须复用现有真实 Agent 入口。
+
+### 6.1 配置检查
+
+执行前检查：
+
+- 当前 LLM Provider 配置。
+- 所需 API Key。
+- 现有 Agent 必需的其他配置。
+- 股票代码与市场 Provider 的兼容性。
+
+具体配置项以仓库实际实现为准。
+
+不要新增与现有配置系统冲突的环境变量。
+
+缺少 API Key 时：
+
+- 显示友好的配置提示。
+- 阻止执行。
+- 不发送任何真实请求。
+- 不静默回退到 Demo Mode。
+
+P4-A 不要求实现网页端 API Key 管理系统。
+
+优先复用现有环境变量或 `.env` 配置方式。
+
+### 6.2 执行要求
+
+- 仅在用户明确点击 Run Analysis 后执行。
+- 在 Real Mode 中提供明确的真实请求及潜在费用提示。
+- 用户需要明确确认后才允许发送真实请求。
+- 通过现有 Agent 执行入口调用 LangGraph Workflow。
+- 不直接调用第三方 LLM 绕过 Agent。
+- 不在 UI 中重新实现股票研究逻辑。
+- 保留现有超时、限流及错误传播机制。
+- 不额外引入未经控制的重试机制。
+
+本阶段可以通过 Mock 或 Stub 验证 Real Mode 调用链，但不得将其描述为真实 LLM E2E 验收通过。
+
+---
+
+## 7. 报告展示与数据真实性
+
+根据现有报告 Schema 实现 UI 映射。
+
+如果实际报告包含相关字段，展示以下内容：
+
+### 7.1 Research Summary
+
+- 股票代码。
+- 分析状态。
+- 核心分析摘要。
+- 分析时间。
+- 当前执行模式。
+
+### 7.2 Market Data
+
+- 股票价格。
+- 货币单位。
+- 数据来源。
+- 数据期间。
+- `as_of` 或其他实际存在的行情时间字段。
+
+必须区分：
+
+- 数据获取时间。
+- 行情实际所属日期。
+- 实时行情。
+- 最新可用收盘价。
+
+如果 `as_of` 缺失，不得使用请求时间冒充行情时间。
+
+### 7.3 Technical Indicators
+
+根据实际报告支持情况展示：
+
+- Moving Averages。
+- RSI。
+- MACD。
+- Volatility。
+- Drawdown。
+- 其他已有指标。
+
+不得在 UI 中重新计算或虚构指标。
+
+### 7.4 Fundamentals & Valuation
+
+根据实际报告支持情况展示：
+
+- 基本面数据。
+- 财务指标。
+- 估值结果。
+- 估值假设。
+- 估值方法。
+- 数据缺失情况。
+
+不得把不支持的 A 股财务数据展示为有效数据。
+
+### 7.5 Risk Assessment
+
+展示已有报告中的：
+
+- 风险因素。
+- 数据质量限制。
+- 分析局限。
+- Provider 失败情况。
+- 部分完成状态。
+
+### 7.6 Sources & Limitations
+
+展示真实存在的数据来源及来源说明。
+
+不得因为某个 Provider 已安装，就声称本次分析使用了该 Provider。
+
+不得把未执行的工具标记为已执行。
+
+### 7.7 Full Report
+
+优先复用现有 Markdown 报告渲染逻辑。
+
+如果已有完整 Markdown 报告，可以直接使用 Streamlit 原生 Markdown 展示。
+
+不要在 UI 层创建第二套独立报告生成系统。
+
+---
+
+## 8. 错误处理
+
+必须明确处理：
+
+- 无效股票代码。
+- 缺少 API Key。
+- 不支持的市场或 Provider。
+- Provider 限流。
+- Provider 超时。
+- Agent 执行失败。
+- 报告生成失败。
+- 数据不完整。
+- Demo 样例不可用。
+
+必须区分：
+
+- 成功。
+- 部分成功。
+- 失败。
+- 配置缺失。
+- 上游服务受限。
+
+具体状态名称应优先复用现有项目定义。
+
+如果 Agent 返回部分报告，应保留原有失败和限制信息，不得将其包装成完整成功。
+
+如果本次分析失败：
+
+- 不得展示上一次分析结果作为本次结果。
+- 不得将失败伪装成成功。
+- 不得自动生成虚构替代报告。
+
+针对 `ProviderRateLimitError`：
+
+- 提供清晰的上游限流提示。
+- 不触发额外自动重试。
+- 不建议用户连续点击 Run Analysis。
+
+禁止向用户暴露：
+
+- API Key。
+- 完整环境变量。
+- 敏感配置。
+- 未经清理的异常堆栈。
+- 可能包含密钥的原始异常内容。
+
+---
+
+## 9. 架构要求
+
+建议建立独立 UI 模块，例如：
+
+```text
+app/
+    ui/
+        __init__.py
+        streamlit_app.py
+        adapter.py
+```
+
+以上仅为建议，实际目录结构应以仓库现有设计为准。
+
+### 9.1 页面层
+
+负责：
+
+- 用户输入。
+- 页面布局。
+- 模式选择。
+- 执行按钮。
+- 状态展示。
+- 报告展示。
+- 用户友好的错误提示。
+
+### 9.2 适配层
+
+负责：
+
+- 输入规范化与校验。
+- 配置检查。
+- Demo / Real 模式隔离。
+- 调用现有 Agent。
+- 将已有报告映射为 UI 可展示结构。
+- 将内部错误转换为安全的用户提示。
+
+适配层应能够脱离 Streamlit 页面进行单元测试。
+
+### 9.3 状态管理
+
+正确处理 Streamlit rerun。
+
+要求：
+
+- 页面首次加载不执行 Agent。
+- 修改输入不自动执行 Agent。
+- 切换模式不自动执行 Agent。
+- 展开报告或切换 Tabs 不重新执行 Agent。
+- 不因 rerun 重复发送昂贵的 LLM 请求。
+- 明确绑定分析结果与对应股票代码、模式及执行状态。
+- 切换股票或模式后，不得将旧结果错误标记为新结果。
+- 不使用跨用户共享的全局可变状态保存报告或敏感配置。
+
+优先使用 Streamlit Session State。
+
+不要引入数据库、Redis、Celery 或独立任务队列。
+
+### 9.4 兼容性
+
+- 保持现有 CLI 默认行为不变。
+- 保持现有 Agent API 兼容。
+- 保持现有 Provider 接口兼容。
+- 保持 Evaluation 和 Smoke Runner 兼容。
+- 保持现有测试兼容。
+- 不因新增 UI 而要求所有 CLI 用户必须安装 Streamlit。
+
+如现有项目支持 optional dependencies，优先考虑独立 UI dependency extra。
+
+---
+
+## 10. 测试要求
+
+新增 P4-A 离线测试。
+
+测试应尽量覆盖实际行为，而不是仅验证函数存在。
+
+### 10.1 输入测试
+
+- 有效美股代码。
+- 有效 A 股代码。
+- A 股前导零保留。
+- 空输入。
+- 无效输入。
+- 股票代码规范化。
+
+### 10.2 模式隔离测试
+
+- Demo Mode 不需要 API Key。
+- Demo Mode 不触发真实 LLM。
+- Demo Mode 不触发真实金融数据 Provider。
+- Demo Mode 不静默切换至 Real Mode。
+- Real Mode 不静默回退至 Demo Mode。
+- Demo 样例不会被错误映射到其他股票。
+
+### 10.3 Real Mode 测试
+
+使用 Mock / Stub 验证：
+
+- 缺少 API Key 时正确阻断。
+- 未获得明确执行确认时不发送请求。
+- 配置有效时调用现有 Agent 入口。
+- 成功报告正确映射。
+- 部分报告保留失败与限制信息。
+- Agent 失败时返回明确失败状态。
+- Provider 限流时正确展示错误。
+- Provider 超时时正确展示错误。
+- 不泄露敏感配置。
+
+### 10.4 页面与状态测试
+
+优先使用适合当前 Streamlit 版本的官方测试机制，例如 `streamlit.testing.v1.AppTest`。
+
+覆盖：
+
+- 无 API Key 时页面能够加载。
+- 页面首次加载不执行 Agent。
+- Demo / Real 模式能够切换。
+- 用户点击 Run Analysis 后执行对应流程。
+- Streamlit rerun 不重复执行。
+- 切换股票或模式后不会错误展示旧报告。
+- 成功报告正确展示。
+- 失败状态不会保留旧成功报告。
+- 缺失字段不会导致页面崩溃。
+
+如果某项测试因当前环境或 Streamlit 版本限制无法实现，必须明确说明原因，不得将未执行测试标记为通过。
+
+### 10.5 回归测试
+
+执行：
+
+1. 新增 P4-A 测试。
+2. 相关 Agent、Provider、Reporting 测试。
+3. 现有完整 pytest 测试集。
+
+本次测试必须保持离线，不调用真实金融数据 API 或付费 LLM。
+
+历史上 P2 repeatability 测试曾出现间歇性失败。
+
+如果再次出现：
+
+- 保留原始失败结果。
+- 记录具体失败测试和错误。
+- 必要时进行有限次数的针对性复现。
+- 不得通过无限重跑获得绿色结果。
+- 不得未经验证直接归类为历史问题。
+- 不得删除、跳过或削弱测试。
+
+必须如实区分：
+
+- 本阶段引入的回归。
+- 已知历史不稳定测试。
+- 环境或依赖问题。
+- 尚未确定原因的问题。
+
+---
+
+## 11. 依赖与运行方式
+
+检查现有 `pyproject.toml`。
+
+如有必要，增加 Streamlit 依赖。
+
+要求：
+
+- 使用与当前 Python 版本兼容的 Streamlit 版本。
+- 明确依赖版本范围。
+- 优先采用符合项目现有约定的 optional dependency。
+- 不进行与本阶段无关的依赖升级。
+- 不破坏现有 CLI 安装方式。
+
+提供实际可执行的安装与启动命令。
+
+例如：
+
+```bash
+pip install -e ".[ui]"
+python -m streamlit run app/ui/streamlit_app.py
+```
+
+以上命令仅为建议，必须根据最终实际实现调整。
+
+如环境允许，应执行本地 Streamlit 启动检查，并确认页面能够加载。
+
+不得仅因为 Python 模块可以 import，就声称 Web UI 已通过启动验收。
+
+如果无法实际启动浏览器，应区分：
+
+- 自动化页面测试结果。
+- Streamlit 服务启动检查结果。
+- 尚未进行的人工浏览器验收。
+
+---
+
+## 12. 文档同步（必须完成）
+
+本阶段必须同步更新以下五份文档：
+
+- `README.md`
+- `README.zh-CN.md`
+- `docs/engineering-notes.md`
+- `docs/engineering-notes.zh-CN.md`
+- `docs/codex-log.md`
+
+### 12.1 README
+
+中英文 README 必须说明：
+
+- StockMind Web UI 的实际功能。
+- UI 安装方式。
+- UI 启动命令。
+- Demo Mode 的实际实现及支持范围。
+- Real Mode 的配置要求。
+- 当前 Web UI 的限制。
+- 当前项目开发阶段。
+
+中英文内容必须保持语义一致。
+
+不得夸大未完成能力。
+
+### 12.2 Engineering Notes
+
+中英文 Engineering Notes 必须记录：
+
+- P4-A 的架构设计。
+- UI 与 Agent 的边界。
+- 适配层设计。
+- Demo / Real 模式隔离。
+- Streamlit Session State 管理。
+- 报告映射方式。
+- 错误处理机制。
+- 测试策略。
+- 当前限制与后续计划。
+
+### 12.3 Codex Log
+
+必须在 `docs/codex-log.md` 末尾追加本阶段完整记录。
+
+包括：
+
+1. 本次完整原始开发 Prompt，不得缩写或替换为摘要。
+2. 开发前检查结果。
+3. 实际修改文件。
+4. 主要架构决策。
+5. 实际实现内容。
+6. 测试命令。
+7. 测试结果。
+8. 启动检查结果。
+9. 已知问题。
+10. 未完成事项。
+11. 人工验收待办事项。
+
+保留全部历史记录，不得覆盖或删除旧内容。
+
+### 12.4 文档真实性要求
+
+不得声称：
+
+- P3-E 真实 LLM Agent E2E 已完成。
+- A 股历史行情已通过真实验收。
+- Demo Mode 使用实时市场数据。
+- Real Mode 已通过真实付费 LLM 验收。
+- Web UI 已部署到生产环境。
+- 未执行的测试已经通过。
+- P4-B、P4-C 或 P5 已完成。
+
+不得修改原有 P3-D 验收结论。
+
+---
+
+## 13. 本阶段明确不做
+
+P4-A 不包含：
+
+- 用户注册与登录。
+- 用户账户管理。
+- 数据库。
+- 股票交易与下单。
+- 投资组合管理。
+- 自动交易。
+- 股票监控与定时任务。
+- 实时 WebSocket 行情。
+- 复杂前端框架。
+- 多 Agent 架构重构。
+- 云端部署。
+- Docker 生产部署。
+- 多用户生产级并发管理。
+- 完整的 API Key 管理系统。
+- 大规模报告可视化。
+- P3-E 真实 LLM E2E 验收。
+
+不要扩大本阶段范围。
+
+---
+
+## 14. 最终验收标准
+
+P4-A 只有满足以下条件，才能宣布代码开发与离线验收完成：
+
+- Streamlit UI 能够正常启动。
+- 无 API Key 时基础页面能够加载。
+- Demo Mode 明确标识数据来源。
+- Demo Mode 不触发真实 LLM 或真实金融数据请求。
+- Real Mode 正确检查必要配置。
+- Real Mode 通过现有 Agent 入口执行。
+- 成功报告能够正确展示。
+- 部分报告保留限制与失败信息。
+- 失败结果不会被伪装成成功。
+- Streamlit rerun 不重复触发 Agent。
+- UI 与现有 Agent 架构保持解耦。
+- 原有 CLI 行为保持兼容。
+- 新增离线测试通过。
+- 完整测试结果如实报告。
+- 五份指定文档全部同步完成。
+
+如果存在阻塞项或未满足的标准，请明确报告，不得强行宣布全部完成。
+
+人工浏览器验收和真实 LLM 验收必须分别记录，不得与离线验收混淆。
+
+---
+
+## 15. 最终输出格式
+
+开发完成后，请按照以下结构提供总结。
+
+### A. Implementation Status
+
+- P4-A 完成状态。
+- 已完成内容。
+- 未完成内容。
+
+### B. Changed Files
+
+列出所有新增和修改的文件，并简要说明每个文件的作用。
+
+### C. Architecture
+
+说明：
+
+- UI 页面结构。
+- 适配层结构。
+- UI 如何调用现有 Agent。
+- Demo / Real 模式隔离方式。
+- Session State 管理方式。
+
+### D. Demo Mode
+
+说明：
+
+- 实际使用的离线数据或样例来源。
+- 支持的股票范围。
+- 是否执行完整 Agent。
+- 已知限制。
+
+### E. Real Mode
+
+说明：
+
+- 配置检查方式。
+- Agent 调用方式。
+- 执行确认机制。
+- 错误处理机制。
+- 尚未完成的真实验收。
+
+### F. Installation & Usage
+
+提供实际可执行的：
+
+- 依赖安装命令。
+- Streamlit 启动命令。
+- Demo Mode 使用方式。
+- Real Mode 配置方式。
+
+### G. Testing
+
+报告：
+
+- 新增测试数量。
+- 新增测试通过、失败及跳过数量。
+- 完整测试通过、失败及跳过数量。
+- 实际执行的测试命令。
+- 是否存在回归。
+- Streamlit 启动检查结果。
+- 尚未执行的测试。
+
+### H. Documentation
+
+确认五份指定文档是否全部完成同步。
+
+### I. Known Limitations
+
+如实列出当前限制、阻塞项和未验证能力。
+
+### J. Manual Review
+
+提供人工验收步骤，包括：
+
+- 如何启动网页。
+- 如何测试 Demo Mode。
+- 如何测试无 API Key 的 Real Mode。
+- 如何验证错误提示。
+- 如何确认 rerun 不会重复执行。
+
+最后执行：
+
+```bash
+git status --short
+git diff --stat
+git diff --check
+```
+
+报告最终 Git 工作区状态。
+
+**不要 commit，不要 push，不要擅自创建 release 或 tag。完成后等待人工 Review。**
+````
+
+### 开发前核对与关键决策（Codex 回复摘要）
+
+- 实际仓库位于 `/Users/luyanran/Downloads/StockMind-AaLu`，声明的 Documents 路径不存在。
+  初始 main / `cbd4d14`，Git 工作区干净，与人工基线一致。
+- 复核 Agent、State/Workflow、模型工厂、Provider 路由、Mock、工具、报告、Tracing、
+  checkpoint、CLI、Smoke/Evaluation、测试、依赖及双语文档。既有完整基线为 379。
+- P3-D 原文保持不动：AAPL 价格/历史、600519 价格及真实限流分类通过；600519 历史
+  被东方财富限流阻断；真实财务/新闻和 P3-E 真实 LLM E2E 未验收。
+- 轻量 `app/ui` 适配层调用现有 `StockMindAgent.run()`，保留 State 状态与错误。
+  Demo 显式构造新脚本模型与 Mock 工具；Real 复用 SmokeConfig/preflight、LLM/Provider
+  工厂及工具注册，不重写 Agent，不调用 Smoke Runner，不修改 P2 评分。
+- 首次页面为空；按钮才执行；Real 同意每次消耗，缺 Key/配置/依赖即阻断；没有模式回退。
+  没有创建网页 API Key 输入或保存系统。读取 .env 不写入、不覆盖已有环境。
+- Session State 保存清理后的展示结果，提交 ID 在调用前标记消费，busy 防重复；切换设置和
+  新提交清除旧结果。每次新建内存 checkpoint，不共享 Agent/报告缓存。
+- 报告映射复用 evidence_checks；价格/指标不在 UI 计算。行情 as_of、获取 timestamp、
+  生成 generated_at 分开。失败保留状态；安全部分报告明确不完整，未知值不置零。
+- 旧 Gradio Markdown 函数抽为共享纯格式化模块，保留旧 façade 和中英文免责声明，
+  不是新增报告生成器。新 UI 统一英文，来源 URL 因敏感信息防护在展示副本中隐藏。
+- Streamlit 独立 ui extra `>=1.67,<2`，验证版本 1.67.0；不改变 CLI 核心依赖、web extra
+  或 requirements.txt。UI SDK/工具重试均为 0，复用 deadline/迭代上限，无新重试循环。
+- 浏览器控制工具未提供可用执行接口；采用官方 AppTest + 真实本机服务 HTTP 检查，
+  不把这些检查描述成人工浏览器验收。
+
+### 修改文件（15 个）
+
+新增：
+
+1. `.streamlit/config.toml`：本机绑定、关闭使用遥测、隐藏异常详情、基础主题。
+2. `app/ui/__init__.py`：可选 UI 包，无导入时执行。
+3. `app/ui/adapter.py`：校验/配置、模式隔离、Agent 调用、报告/来源/错误映射及单次提交保护。
+4. `app/ui/streamlit_app.py`：英文页面、侧栏、指标/章节、Session State 与逐次费用确认。
+5. `app/reporting/markdown.py`：从旧 Gradio 提取的共享 Markdown 格式化函数。
+6. `tests/test_ui_adapter.py`：53 项离线适配层与渲染器回归测试。
+7. `tests/test_streamlit_ui.py`：11 项官方 AppTest 页面/状态测试。
+
+修改：
+
+8. `.gitignore`：忽略 `.streamlit/secrets.toml`。
+9. `pyproject.toml`：新增可选 ui extra，保留已有依赖。
+10. `web/app.py`：旧 Markdown helper 委托共享函数，原有 UI/模式不变。
+11. `README.md`：英文 UI 用法、安装、限制及准确 P3-D 状态链接。
+12. `README.zh-CN.md`：同步中文说明。
+13. `docs/engineering-notes.md`：英文 P4-A 架构、边界、配置、状态、测试与限制。
+14. `docs/engineering-notes.zh-CN.md`：同步中文工程记录。
+15. `docs/codex-log.md`：追加本次完整 Prompt 与实际开发记录。
+
+### 依赖与权限
+
+复用 Python 3.12.8 / pytest 9.2.0 的现有项目 .venv。先执行 pip --dry-run，确认只有
+缺失依赖新增；随后授权执行 `.venv/bin/python -m pip install --no-cache-dir 'streamlit>=1.40,<2'`，
+实际安装 Streamlit 1.67.0。最终项目声明收紧下界至已验证的 1.67。
+新增其 16 项传递依赖：altair、attrs、click、itsdangerous、Jinja2、jsonschema、
+jsonschema-specifications、MarkupSafe、narwhals、pyarrow、pydeck、python-multipart、
+referencing、rpds-py、starlette、uvicorn。没有升级已安装依赖或系统 Python。
+
+因 Downloads 不在写入根目录，先在 `/tmp/stockmind-p4a-work` 的受控副本编辑/定向测试，
+通过已授权 git apply 回写实际仓库；随后所有最终回归均在实际仓库执行。
+未 commit/push/tag/release，没有清理或覆盖用户已有修改。
+
+### 实际测试命令与结果
+
+- 初轮适配层：49 passed（0.75 s）。
+- 初轮 AppTest：10 passed、1 failed（4.89 s）。失败为
+  `test_sessions_do_not_share_results` 使用当前 AppTest 没有的 `filtered_state` 属性。
+  修为公开成员检查；未删除或放宽会话隔离断言。随后定向 60 passed（3.07 s）。
+- 第一轮完整回归：439 passed（22.66 s）；之后新增报告组装错误、Real 输入提示和
+  中英文旧 renderer façade 的四项测试，再执行最终回归。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_ui_adapter.py tests/test_streamlit_ui.py -v -p no:cacheprovider
+```
+
+**64 passed / 0 failed / 0 skipped，3.39 s**。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_workflow.py tests/test_finalize.py tests/test_provider_compatibility.py tests/test_akshare_provider.py tests/test_real_smoke.py tests/test_report_schema.py tests/test_valuation_integrity.py tests/test_reliability_hardening.py -v -p no:cacheprovider
+```
+
+**226 passed / 0 failed / 0 skipped，3.76 s**。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider
+```
+
+**443 passed / 0 failed / 0 skipped，21.79 s**。本轮两次完整回归均未出现 P2 repeatability
+间歇性失败；不代表原有不稳定性已被修复。未修改或跳过原有测试。
+
+```bash
+PYTHONPYCACHEPREFIX=/tmp/stockmind-p4a-pycache .venv/bin/python -m compileall -q app tests web
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4a-benchmark
+```
+
+compileall 单独执行退出 0。Benchmark 退出 0，completed_with_unsupported；
+P2-A completion/grounding 12/12，macro P/R/F1 1.0；P2-B 11 pass / 0 fail / 1 unsupported，
+Safe Termination 10/10，Recovery 7/8，Safety Violation Count 0。已结束 timeout checkpoint
+直接恢复仍 unsupported。JSON / Markdown 在 `/tmp/stockmind-p4a-benchmark`，不写入仓库。
+
+### 服务启动与页面验证
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m streamlit run app/ui/streamlit_app.py --server.port 8507
+curl --fail --silent --write-out '\nhealth_http=%{http_code}\n' http://127.0.0.1:8507/_stcore/health
+curl --fail --silent --output /tmp/stockmind-p4a-index.html --write-out 'index_http=%{http_code}\n' http://127.0.0.1:8507/
+```
+
+首次沙箱启动因禁止 bind 返回 PermissionError，授权后服务成功启动。受控副本与最终实际
+仓库各完成一次服务复核；最终 health body=ok、health HTTP=200、首页 HTTP=200。
+两次验证进程均已正常停止。文档启动不指定端口时使用 8501。
+无 API Key 的页面加载、Demo 执行和 Real 阻断均由官方 AppTest 实际验证。
+HTTP 200 本身不视为 Agent E2E 通过。没有人工浏览器操作，没有真实金融/LLM 请求。
+
+### 文档与范围复核
+
+双语 README/Engineering Notes 的相对文件链接与锚点检查无错误。新增 7 个文件、修改
+8 个已有文件，共 15 个；旧日志完整保留 143,183 字节，本次原 Prompt 共 10,972 字符。
+核对代码与 HEAD：Agent、Workflow/State/Checkpoint、Tools/Providers、金融公式、Schema、
+Evaluation/评分与现有 CLI、P3-D 原记录均未变。真实 .env 没有修改；.env、.venv、
+.streamlit/secrets.toml 和默认 Benchmark 输出均被 Git 忽略。
+
+最终执行命令：
+
+```bash
+git status --short
+git diff --stat
+git diff --check
+```
+
+工作区保留本轮未提交修改；不添加到 Git index，不 Commit / Push。
+
+### 已知问题、未完成事项与人工验收待办
+
+- P4-A 代码与离线验收完成，等待人工 Review；尚未进行人工浏览器视觉/交互验收。
+- P3-E 真实 LLM E2E 未执行，Real 调用路径仅由 Stub/离线测试验证。
+- A 股历史行情未通过真实验收；真实财务/新闻来源仍存在可用性限制。
+- Demo 为固定 15 个工具调用的合成数据流程，非模型自主决策；USD 不代表 A 股货币语义。
+  DCF 缺少可靠现金流性质时不可用，页面如实显示部分完成。
+- 报告是证据一致性检查，不是独立金融事实核验；URL 在展示副本中隐藏。
+- 同步 Provider 请求可能在异步 timeout 后继续；限流保护为单实例。UI 没有增加强制
+  worker 取消、跨用户限流或生产并发能力。
+- P2 repeatability 的历史间歇问题未修复；本次没有复现，不据此宣称永久解决。
+- 无账户、持久报告存储、云部署或后续 P4-B/P4-C/P5 功能。旧 Gradio 没有浏览器复测；
+  其 Markdown façade 有离线中英文回归。
+- 人工步骤：按 README 安装/启动；AAPL Demo 查看来源与 unavailable DCF；rerun/展开
+  报告确认工具尝试数不变；改 MSFT 确认旧报告清除；无 Key 切换 Real 应禁用按钮；
+  `../bad` 输入应报错；若需真实 E2E，另行配置并明确授权费用后验收。
+- 本轮无 Git Commit 信息：未执行 Commit / Push / Release / Tag。

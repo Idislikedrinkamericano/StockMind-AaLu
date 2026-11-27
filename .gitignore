@@ -5,6 +5,7 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .env
+.streamlit/secrets.toml
 trace_logs/
 checkpoints/
 charts/
