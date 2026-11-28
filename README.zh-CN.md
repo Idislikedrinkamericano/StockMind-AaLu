@@ -17,13 +17,13 @@ StockMind 通过显式的 LangGraph 工作流实现 Agent 循环，而不是将�
 不再额外调用 LLM；研究阶段仍由 LLM 推理和选择工具。LLM 生成的文本或仅通过 schema
 校验的 JSON 本身不被视为证据。
 
-当前阶段为 **P4-A Web UI MVP**，采用离线验证。[P3-D](docs/validation/p3-d-real-provider-acceptance.md)
+当前阶段为 **P4-B1 Research Terminal UI**，实现与离线测试已完成，人工视觉 Review 待进行。[P3-D](docs/validation/p3-d-real-provider-acceptance.md)
 仅部分验收通过；P3-E 真实 LLM Agent E2E 尚未验收。
 
 ## 功能
 
-- Streamlit 研究工作区：明确区分离线 Demo 与需要确认的 Real 模式，展示基于证据的报告、
-  来源元数据及部分完成/失败状态。
+- Streamlit **AI Equity Research Terminal**：深色工作区、紧凑研究控件、六项核心指标、
+  易读财务数字及有来源的报告分区；离线 Demo / 逐次确认的 Real 模式及部分/失败状态保持明确。
 - 带迭代上限、工具重试、LLM/工具/整次运行超时控制的 ReAct 风格工作流；跳过同次运行的重复请求。
 - 未恢复的 LLM 异常保留 `error` 状态，同时返回安全的部分或 no-data 报告；已处理的数据
   缺失不会自动使运行失败。
@@ -168,7 +168,7 @@ python examples/async_research.py --ticker AMD --lang en
 需要 `sqlite` 可选依赖。两次调用各自使用全新的 Scripted Demo 序列和显式 Mock 工具，
 共享一个 SQLite thread。它保留 checkpoint 消息，不代表自主追问推理或中断任务恢复。
 
-### Streamlit Web UI
+### Research Terminal（Streamlit）
 
 激活虚拟环境后，在仓库根目录运行：
 
@@ -178,7 +178,7 @@ python -m streamlit run app/ui/streamlit_app.py
 ```
 
 打开 `http://127.0.0.1:8501`。首次加载没有分析结果。输入受支持的美股代码或沪深六位
-代码（保留前导零），点击 **Run Analysis**。默认 **Demo Mode** 使用现有固定脚本模型、
+代码（保留前导零），点击 **Run Research**。默认 **Demo Mode** 使用现有固定脚本模型、
 Mock Provider 及完整 LangGraph 工作流，无需 Key，也不发送真实请求。合成数据按输入
 股票代码生成，不会重新标注其他股票的样例；包括 A 股代码在内均使用 USD，不代表对应
 市场的实际数据。缺失的 DCF 保持不可用，因此 Demo 可以正确显示 **Partially completed**。
@@ -187,13 +187,17 @@ Mock Provider 及完整 LangGraph 工作流，无需 Key，也不发送真实请
 配置 `STOCKMIND_LLM_PROVIDER`（`openai` / `anthropic`）、`STOCKMIND_LLM_MODEL`
 和对应 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`；读取 `.env` 不覆盖已有环境变量。
 自定义端点使用 `OPENAI_BASE_URL` / `OPENAI_API_BASE` 或 `ANTHROPIC_BASE_URL`。
-更改配置后重启。在侧栏选择 yfinance 或 AkShare，A 股代码必须选择 AkShare。检查显示的
-执行上限，**每次运行都确认**潜在费用后再点击按钮。缺少配置时阻断执行，不回退至 Mock。
+更改配置后重启。在 Research Controls 选择 yfinance 或 AkShare，A 股代码必须选择 AkShare。
+在可折叠侧栏的 **Advanced Settings** 查看模型及执行上限，**每次运行都确认**潜在费用后点击按钮。缺少配置时阻断执行，不回退至 Mock。
 
-页面展示摘要、市场/技术/财务数据、风险、来源及完整已有报告。数据获取时间与行情 `as_of`
-分开显示，缺失值保持不可用。结果仅保留在当前会话；修改输入清除旧报告，普通 rerun 不会
+工作区分为 Overview、Market、Technical、Financials & Valuation、Risk 和 Sources & Evidence。
+卡片展示已有价格、历史收益、RSI、P/E、波动率和回撤；财务数值使用 K/M/B/T，不推测币种。
+完整 Markdown 和 JSON 放在独立展开区。数据获取时间与行情 `as_of` 分开显示，已知时区的
+时刻统一显示 UTC，缺失值保持 `N/A`。结果仅保留在当前会话；修改输入清除旧报告，普通 rerun 不会
 再次提交。限流、超时、部分数据均明确披露。本阶段不宣称真实 LLM 网页验收、部署或生产级
-多用户能力。详见 [UI 架构与验证](docs/engineering-notes.zh-CN.md#streamlit-web-uip4-a)。
+多用户能力。本轮没有新增图表或实时 Agent Trace。视觉 Review 待完成，自动化页面测试不等于浏览器验收。
+详见 [终端设计与验证](docs/engineering-notes.zh-CN.md#research-terminal-uip4-b1)，其中保留了
+回归时出现且根因未定位的 Benchmark 间歇结果。
 
 ### 旧版脚本化 Web 演示（Gradio）
 

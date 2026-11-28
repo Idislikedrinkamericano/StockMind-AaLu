@@ -4143,3 +4143,1342 @@ git diff --check
   报告确认工具尝试数不变；改 MSFT 确认旧报告清除；无 Key 切换 Real 应禁用按钮；
   `../bad` 输入应报错；若需真实 E2E，另行配置并明确授权费用后验收。
 - 本轮无 Git Commit 信息：未执行 Commit / Push / Release / Tag。
+
+
+## 2026-11-27 — P4-B1：Research Terminal UI Redesign 与断点续做
+
+### 完整原始 P4-B1 Prompt
+
+已检查旧日志，尚未完整保存本次 Prompt；以下仅追加一次原文。
+
+````markdown
+# StockMind P4-B1 — Research Terminal UI Redesign
+
+## 0. 项目背景与当前基线
+
+你现在负责 StockMind-AaLu 项目的 P4-B1 开发。
+
+StockMind 是基于 Python、LangGraph 和 ReAct 架构的 AI 股票研究 Agent，已经实现股票行情、技术指标、基本面分析、估值、风险分析、证据约束、确定性报告生成及离线评估体系。
+
+当前人工确认的项目基线：
+
+- Branch: `main`
+- Commit: `6ceeda9`
+- Git working tree: clean
+- P0–P2：核心 Agent 和离线评估体系已完成。
+- P3-C：Provider 兼容性及限流保护已完成。
+- P3-D：真实 Provider 验收部分通过。
+- P3-E：真实 LLM Agent E2E 尚未验收。
+- P4-A：Streamlit Web UI MVP 已实现并提交。
+- P4-A 完整测试：443 passed，0 failed，0 skipped。
+- P4-A 新增测试：64 passed。
+
+现有 UI 主要文件：
+
+- `app/ui/__init__.py`
+- `app/ui/adapter.py`
+- `app/ui/streamlit_app.py`
+- `app/reporting/markdown.py`
+- `.streamlit/config.toml`
+- `tests/test_ui_adapter.py`
+- `tests/test_streamlit_ui.py`
+
+请先检查当前仓库实际状态及相关代码，不要假设接口、字段或文件内容。
+
+本次直接执行开发、测试和文档同步，不要只提供设计方案。
+
+---
+
+## 1. 本阶段目标
+
+将现有 Streamlit MVP 重构为具有独立品牌设计、专业金融终端视觉风格和现代 AI 产品体验的 StockMind Research Terminal。
+
+当前 P4-A 功能基本正常，但人工浏览器检查发现：
+
+- 页面具有明显的默认 Streamlit 风格。
+- 主区域留白过多。
+- Sidebar 包含大量说明文字。
+- API Key、Provider、超时和技术配置占据过多空间。
+- 报告主要以长段文字展示。
+- 财务数字缺少友好的格式化。
+- 品牌辨识度不足。
+- Agent 的技术特色没有充分体现。
+- 整体更像工程测试工具，而不是专业金融研究产品。
+
+本阶段必须实质性改善这些问题。
+
+**仅修改背景颜色、字体颜色或主题配置，不算完成 P4-B1。**
+
+目标视觉方向：
+
+融合专业金融研究终端与现代 AI SaaS 产品的设计语言。
+
+可以参考 Bloomberg、TradingView、Koyfin 和 Linear 的信息组织方式，但不得直接复制其品牌、Logo、专有设计素材或完整页面。
+
+---
+
+## 2. 开发范围与边界
+
+P4-B 后续划分为：
+
+- P4-B1：视觉设计、品牌、布局和信息层级重构。
+- P4-B2：金融图表与数据可视化。
+- P4-B3：Agent 执行轨迹与证据链展示。
+- P4-C：产品稳定性、报告导出、安全及最终验收。
+- P5：部署与 v1.0.0 发布。
+
+本阶段仅完成 P4-B1。
+
+允许：
+
+- 重构 Streamlit 页面布局。
+- 建立可复用 UI 组件。
+- 建立统一主题和样式系统。
+- 优化报告字段展示。
+- 优化现有数据的格式化。
+- 优化设置面板。
+- 优化空状态、加载状态和错误状态。
+- 增加必要的展示层测试。
+
+禁止：
+
+- 重写 LangGraph Agent。
+- 修改金融指标或估值计算逻辑。
+- 重构 Provider 架构。
+- 修改离线评估体系。
+- 引入 React、Next.js、Node.js 或独立后端。
+- 提前实现 P4-B2 的完整图表数据管道。
+- 提前实现 P4-B3 的完整 Agent Observability。
+- 虚构行情、图表、执行轨迹或证据。
+- 调用真实金融 API 或付费 LLM。
+- 擅自 commit、push、创建 tag 或 release。
+
+---
+
+## 3. Design System
+
+建立统一的 StockMind 视觉设计系统。
+
+### 3.1 品牌定位
+
+产品名称：
+
+**StockMind**
+
+产品定位：
+
+**AI Equity Research Terminal**
+
+辅助描述：
+
+Evidence-grounded stock research powered by LangGraph.
+
+避免在页面反复显示超大产品标题。
+
+品牌应通过颜色、排版、组件和布局建立辨识度，而不是依赖大量宣传文字。
+
+### 3.2 默认深色主题
+
+建议使用以下颜色作为设计基线：
+
+| Token | Color |
+|---|---|
+| Main background | `#0B1019` |
+| Sidebar background | `#0F1724` |
+| Card background | `#131C2B` |
+| Elevated surface | `#182334` |
+| Border | `#263244` |
+| Primary text | `#F1F5F9` |
+| Secondary text | `#94A3B8` |
+| Muted text | `#64748B` |
+| Brand accent | `#38D6B4` |
+| Positive | `#2DD4A4` |
+| Negative | `#F87171` |
+| Warning | `#F0B65A` |
+| Information | `#60A5FA` |
+
+允许根据 Streamlit 实际渲染情况调整颜色，但必须保持统一的设计语言和足够的文字对比度。
+
+不要将所有组件都设置成高饱和度绿色。
+
+避免：
+
+- 大面积渐变。
+- 过度玻璃拟态。
+- 发光文字。
+- 夸张阴影。
+- 大量 Emoji。
+- 过多圆角和嵌套卡片。
+- 无意义的装饰图表。
+
+### 3.3 Typography
+
+要求：
+
+- 现代、清晰、专业。
+- 标题层级明确。
+- 金融数字尽量使用等宽数字特性。
+- 主要指标突出。
+- 辅助信息使用较小字号。
+- 避免超大标题占据大量首屏空间。
+- 不依赖外部 CDN 字体才能正常显示。
+
+### 3.4 Spacing
+
+建立统一间距规范，例如：
+
+- 4px
+- 8px
+- 12px
+- 16px
+- 24px
+- 32px
+
+组件之间保持合理留白，但整体信息密度应明显高于 P4-A。
+
+### 3.5 样式实现
+
+优先使用：
+
+- Streamlit 原生主题配置。
+- Streamlit 原生组件。
+- 可维护的本地 CSS。
+- 独立的 UI 样式模块。
+
+如果需要自定义 HTML/CSS：
+
+- 不允许将未经转义的用户输入、股票代码、新闻或报告文本插入 HTML。
+- 不允许注入不可信 JavaScript。
+- 不依赖外部 CDN。
+- 不大量依赖 Streamlit 不稳定的内部 DOM 结构。
+- 不通过隐藏所有错误提示来改善视觉效果。
+- 不隐藏必要的安全提示。
+
+将样式与业务逻辑分离。
+
+---
+
+## 4. 页面布局重构
+
+建议采用以下整体结构：
+
+    StockMind / Research Terminal          Mode / Settings
+
+    Research Controls
+    Symbol | Mode | Provider | Run Research
+
+    Research Overview
+    Symbol / Status / Generated Time
+
+    Key Metrics
+    Price | Change | RSI | P/E | Volatility
+
+    Research Workspace
+    Overview | Market | Technical | Financials | Risk | Evidence
+
+    Full Research Report
+
+    Footer
+
+以上仅为布局方向，允许根据 Streamlit 的实际能力调整。
+
+核心要求是让用户进入页面后能够快速理解：
+
+1. 这是一个什么产品。
+2. 如何开始研究。
+3. 当前处于什么模式。
+4. 分析是否已经完成。
+5. 最重要的研究结果是什么。
+6. 数据来源和限制是什么。
+
+---
+
+## 5. Header 与品牌导航
+
+重新设计顶部 Header。
+
+包含：
+
+- StockMind 品牌标识。
+- Research Terminal 产品定位。
+- 当前 Demo / Real 模式。
+- 必要的设置入口。
+
+允许创建简单的原创文字标识或几何图标。
+
+不要求引入图片生成服务。
+
+要求：
+
+- Header 紧凑。
+- 不重复显示多个超大标题。
+- 不占据过多首屏空间。
+- Demo / Real 模式具有明显区别。
+- 不使用误导性的 Live 标识。
+- 不将 Real Mode 等同于实时行情。
+
+如果使用图标，应保证本地可用、视觉统一，并具有合理的可访问性。
+
+---
+
+## 6. Research Controls
+
+重新组织现有研究设置。
+
+主要操作应包括：
+
+- Stock Symbol。
+- Execution Mode。
+- Financial Provider，仅在适用时显示。
+- Run Research。
+
+用户应该能够在较少滚动的情况下完成研究设置。
+
+### 6.1 简化 Sidebar
+
+当前 Sidebar 的大量说明文字需要重新组织。
+
+建议：
+
+- 保留股票代码和模式等主要设置。
+- 将技术配置放入 Advanced Settings。
+- 将超时、模型名称、Provider 说明等放入可展开区域。
+- 将长篇说明改为简短、明确的提示。
+- 将缺少 API Key 等阻塞性错误放在主要操作附近。
+
+不得为了减少文字而删除必要信息。
+
+### 6.2 Real Mode 安全要求
+
+完整保留 P4-A 已实现的：
+
+- API Key 检查。
+- Provider 兼容性检查。
+- 模型配置检查。
+- 用户费用确认。
+- 无 Key 时阻止执行。
+- 不静默回退 Demo。
+- 不自动触发真实请求。
+
+即使用户勾选费用确认，缺少必要配置时仍不得执行。
+
+### 6.3 Demo Mode
+
+使用紧凑但醒目的 Demo 标识。
+
+必须清楚说明：
+
+- 数据是合成或离线模拟数据。
+- 不是实时行情。
+- 使用固定 scripted tool sequence。
+- 不代表自主 LLM 决策。
+- 不调用真实 LLM 或金融数据 API。
+
+可以将详细技术说明放入展开区域，但不能使用户误认为 Demo 数据是真实市场数据。
+
+---
+
+## 7. 首页空状态
+
+重构现有 Your research starts here 页面。
+
+目标是让尚未执行研究的页面也具有完整产品体验。
+
+建议包含：
+
+- 简洁的欢迎标题。
+- 一句话说明产品用途。
+- 清晰的研究操作指引。
+- 三个简洁的能力介绍区域：
+
+  - Market & Technical Research
+  - Fundamentals & Valuation
+  - Evidence & Risk Analysis
+
+能力介绍必须与项目真实实现一致。
+
+可以展示 LangGraph、结构化报告、证据约束等已实现的技术特色。
+
+禁止：
+
+- 虚构热门股票价格。
+- 虚构实时市场概览。
+- 虚构市场指数。
+- 虚构用户历史记录。
+- 虚构已执行的 Agent 步骤。
+- 虚构 K 线或成交量图。
+
+如果使用空白指标组件，应明确显示 Awaiting research，而不是填入假数字。
+
+---
+
+## 8. Research Overview
+
+成功或部分成功生成报告后，主区域顶部展示紧凑的 Research Overview。
+
+建议包含：
+
+- 股票代码。
+- 当前执行模式。
+- 实际分析状态。
+- 报告生成时间。
+- 实际数据来源。
+- 必要的数据限制。
+
+不得将部分成功显示为完整成功。
+
+不得将模拟数据描述为真实行情。
+
+日期和时间应使用用户友好的格式，并明确时区。
+
+原始时间戳可以保留在详细信息或 JSON 中。
+
+必须继续区分：
+
+- 报告生成时间。
+- 数据获取时间。
+- 行情实际所属日期。
+- 财务期间。
+
+缺失的行情日期不得使用报告生成时间替代。
+
+---
+
+## 9. Key Metrics 组件
+
+将现有关键指标展示重构为统一、紧凑的金融数据卡片。
+
+根据实际报告字段，可以展示：
+
+- Available Price。
+- Historical Return。
+- RSI。
+- P/E。
+- Annualized Volatility。
+- Max Drawdown。
+
+具体字段以现有报告 Schema 为准。
+
+要求：
+
+- 指标名称简洁。
+- 数字格式统一。
+- 货币单位明确。
+- 百分比格式正确。
+- P/E 等倍数使用适当格式。
+- 缺失值显示 N/A。
+- 真实零值不得被当作缺失。
+- 不对 NaN、Inf 或无效数值进行误导性展示。
+- 不在 UI 中重新计算金融指标。
+
+颜色语义：
+
+- 正收益可以使用绿色。
+- 负收益可以使用红色。
+- 风险和限制可以使用黄色。
+- 普通指标默认使用中性文字颜色。
+
+不得因为 RSI、P/E 或 FCF Yield 数值大小而擅自赋予买入、卖出、低估或高估结论。
+
+风险指标不应被包装成未经定义的综合风险评分。
+
+---
+
+## 10. Research Workspace
+
+重新设计报告内容的导航与展示。
+
+建议包含以下区域或 Tabs：
+
+- Overview
+- Market
+- Technical
+- Financials & Valuation
+- Risk
+- Sources & Evidence
+
+具体名称可以调整。
+
+所有内容必须来自现有报告、工具观察或已经存在的可靠元数据。
+
+### 10.1 Overview
+
+展示：
+
+- 核心研究摘要。
+- 关键发现。
+- Bull Case。
+- Bear Case。
+- Uncertainties。
+
+保持原有确定性报告语义。
+
+不新增由 UI 自行生成的投资建议。
+
+### 10.2 Market
+
+展示：
+
+- 价格。
+- 货币。
+- 数据来源。
+- 历史期间。
+- 已有涨跌幅。
+- 已有行情范围。
+- 行情日期及数据获取时间。
+
+将原本的大段文字拆分成更容易阅读的结构。
+
+本阶段不要求实现 K 线和成交量图。
+
+如果现有报告没有完整历史序列，不得生成模拟曲线来填补。
+
+### 10.3 Technical
+
+将已有技术指标通过紧凑的卡片或表格展示。
+
+包括实际存在的：
+
+- RSI。
+- Moving Average。
+- MACD。
+- Volatility。
+- Drawdown。
+
+保留原始指标定义及限制。
+
+不得根据单个指标生成新的交易信号。
+
+### 10.4 Financials & Valuation
+
+将已有财务数据转换为更容易阅读的格式。
+
+例如：
+
+- Revenue: 88.53B
+- Net Income: 21.04B
+- P/E: 7.88x
+
+以上仅为格式示例，不是应写入代码的固定数据。
+
+要求：
+
+- K / M / B / T 单位转换正确。
+- 明确货币单位，不能凭空假设。
+- 财务期间和数据来源保持可追溯。
+- 原始精度保留在底层报告或详细信息中。
+- 不修改实际财务数据。
+- 不重新计算估值。
+- 不将缺失 DCF 显示为 0。
+- 不将未知期间描述为已确认期间。
+
+将估值假设和数据期间限制放入合理的详细信息区域。
+
+### 10.5 Risk
+
+展示已有：
+
+- Annualized Volatility。
+- Maximum Drawdown。
+- Current Drawdown。
+- Bear Case。
+- 风险与不确定性说明。
+
+可以优化指标卡片和文字布局。
+
+不得创建没有依据的 Risk Score、评级、风险概率或投资建议。
+
+### 10.6 Sources & Evidence
+
+展示当前报告实际使用的数据来源。
+
+优先展示：
+
+- Provider 名称。
+- 数据类型。
+- 数据期间。
+- 获取时间。
+- 已有来源元数据。
+- 已有估值输入 provenance。
+- 数据限制。
+
+不得虚构证据链。
+
+不得因为某个 Provider 已安装，就将其标记为本次分析的数据来源。
+
+本阶段仅优化已有证据展示，不提前实现完整 Agent Trace 系统。
+
+---
+
+## 11. Full Report
+
+保留 P4-A 的完整 Markdown 报告和结构化 JSON 展示能力。
+
+要求：
+
+- 默认以精简的研究工作区作为主要内容。
+- Full Report 放在独立区域或可展开区域。
+- 原始 JSON 放在适合开发者查看的详细信息区域。
+- 不让原始 JSON 占据普通用户的主要视图。
+- 不重复展示多个相同的超大标题。
+- 不破坏共享 Markdown 渲染逻辑。
+- 不修改旧 Gradio 入口的行为。
+
+本阶段不要求新增报告下载功能。
+
+---
+
+## 12. Loading、Empty 与 Error States
+
+统一设计不同状态的视觉表现。
+
+### Empty
+
+- 明确尚未执行研究。
+- 提供清晰的下一步操作。
+- 不展示虚构数据。
+
+### Running
+
+- 明确表示研究正在执行。
+- 防止重复提交。
+- 可以使用 Streamlit 原生 spinner 或 status 组件。
+- 不显示虚构的进度百分比。
+- 不声称某个工具已经完成，除非有实际执行证据。
+
+### Success
+
+- 根据实际 Agent 状态展示。
+- 显示本次研究结果。
+
+### Partial
+
+- 明确标记部分完成。
+- 保留可用结果。
+- 展示缺失数据或失败原因。
+
+### Error
+
+- 显示清晰、安全、可操作的错误提示。
+- 不泄露密钥、敏感配置或原始异常。
+- 不保留错误归属的旧报告。
+- 不自动切换模式。
+- 不增加未经控制的重试机制。
+
+必须保留原有 ProviderRateLimitError、超时及配置错误处理能力。
+
+---
+
+## 13. 响应式布局与可访问性
+
+优先优化桌面端金融研究工作区，同时保证较窄窗口基本可用。
+
+要求：
+
+- 页面不存在明显横向溢出。
+- 指标卡片在较窄窗口下仍可阅读。
+- 长股票代码、来源名称和错误提示不会破坏布局。
+- 不依赖固定屏幕像素尺寸。
+- 按钮、输入框和模式选择器具有清晰标签。
+- 不能仅依靠颜色表达成功、失败或风险。
+- 保持足够的文字对比度。
+- 不为了视觉设计隐藏必要的操作控件。
+
+如果 Streamlit 的响应式能力存在限制，必须明确记录。
+
+---
+
+## 14. 架构要求
+
+优先保持现有 `app/ui/adapter.py` 的业务边界。
+
+可以根据需要新增轻量模块，例如：
+
+- `app/ui/theme.py`
+- `app/ui/components.py`
+- `app/ui/formatting.py`
+- `app/ui/styles.css`
+
+以上仅为建议。
+
+要求：
+
+- 页面层负责布局与交互。
+- 样式层负责主题与视觉规范。
+- 格式化层负责纯展示格式。
+- 适配层继续负责现有 Agent 调用与安全映射。
+- 不在 UI 中重复实现金融计算。
+- 不在组件内部调用真实 Provider。
+- 不在组件内部调用 LLM。
+- 不引入复杂的前端构建流程。
+- 不破坏 CLI、Gradio、Evaluation 或 Smoke Runner。
+- 保留现有 Session State 与 rerun 防重复执行机制。
+
+如果必须修改适配层，应限制在展示需求所必需的范围，并增加相应测试。
+
+---
+
+## 15. 测试要求
+
+当前已知完整测试基线为 443 passed。
+
+必须保留现有测试的实际行为约束。
+
+不得通过删除、跳过或削弱原有断言制造通过结果。
+
+### 15.1 格式化测试
+
+根据新增功能覆盖：
+
+- 普通价格格式化。
+- 货币单位展示。
+- 正负百分比。
+- 财务 K / M / B / T 单位。
+- 倍数格式。
+- 零值。
+- None。
+- NaN / Inf。
+- 缺失或未知日期。
+- 时间戳与时区格式。
+- 特殊字符及不可信文本。
+
+### 15.2 页面测试
+
+继续使用现有 Streamlit AppTest。
+
+至少验证：
+
+- 页面可以正常加载。
+- 默认进入 Demo Mode。
+- 首次加载不执行 Agent。
+- 新的 Research Controls 正常工作。
+- Demo 数据标识仍然明确。
+- Demo 不触发真实 LLM 或金融 API。
+- Real Mode 缺少 API Key 时仍然阻断。
+- 费用确认机制仍然有效。
+- 修改股票或模式后旧报告清除。
+- 无效股票代码被拒绝。
+- 成功报告正常展示。
+- 部分报告保留缺失数据说明。
+- DCF 缺失显示 N/A。
+- 失败状态不保留旧成功报告。
+- rerun 不重复执行。
+- 完整 Markdown 与 JSON 仍然可访问。
+- Provider 限流与超时提示仍然存在。
+- 不可信内容不会被作为可执行 HTML 注入。
+
+如果重构导致组件名称变化，可以更新测试定位方式，但不得弱化行为验证。
+
+### 15.3 回归测试
+
+执行：
+
+1. 新增 P4-B1 测试。
+2. P4-A UI 与 Adapter 测试。
+3. Reporting 相关测试。
+4. 完整 pytest 测试集。
+5. 必要的 P2 Benchmark 回归检查。
+6. compileall。
+7. git diff --check。
+
+本次开发和测试禁止真实金融 API 或付费 LLM 请求。
+
+如历史 P2 repeatability 间歇问题再次出现，必须保留原始结果并如实报告，不得无限重跑或直接认定为历史问题。
+
+---
+
+## 16. 视觉验收
+
+如果环境允许，实际启动 Streamlit 服务并检查：
+
+- 首页 HTTP 响应。
+- 服务健康状态。
+- Demo 页面。
+- 研究结果页面。
+- Real Mode 配置缺失页面。
+
+如果具有浏览器或截图能力，应尽可能检查实际渲染结果。
+
+重点确认：
+
+- 深色主题是否真正生效。
+- 页面是否具有明显不同于 P4-A 的视觉效果。
+- Header 是否更加紧凑。
+- Sidebar 是否减少文字堆积。
+- 研究操作是否更容易找到。
+- 指标卡片是否统一。
+- 财务数据是否更加易读。
+- Demo 与 Real 是否清晰区分。
+- 错误提示是否可见。
+- 是否存在文字对比度、溢出或布局问题。
+
+如果没有浏览器能力，不得声称已经完成视觉验收。
+
+AppTest 通过和 HTTP 200 不等于人工视觉验收。
+
+最终必须提供人工浏览器验收步骤。
+
+---
+
+## 17. 文档同步（必须完成）
+
+本阶段必须同步更新：
+
+- `README.md`
+- `README.zh-CN.md`
+- `docs/engineering-notes.md`
+- `docs/engineering-notes.zh-CN.md`
+- `docs/codex-log.md`
+
+### README
+
+更新：
+
+- StockMind Research Terminal 的实际定位。
+- 当前 Web UI 功能。
+- 实际安装及启动命令。
+- Demo / Real Mode 说明。
+- 新的页面布局及研究体验。
+- 当前限制。
+- P4-B1 实际完成状态。
+
+中英文 README 保持语义一致。
+
+不得添加不存在的产品截图或伪造视觉验收结果。
+
+### Engineering Notes
+
+中英文记录：
+
+- Design System。
+- 页面布局重构。
+- 组件设计。
+- 样式管理。
+- 数据格式化策略。
+- UI 与 Agent 的边界。
+- 状态管理。
+- 安全与数据真实性约束。
+- 测试策略。
+- 已知限制。
+- 后续 P4-B2、P4-B3 计划。
+
+### Codex Log
+
+在 `docs/codex-log.md` 末尾追加：
+
+1. 本次完整原始开发 Prompt，不得仅保存摘要。
+2. 开发前检查结果。
+3. 实际修改文件。
+4. 设计决策。
+5. 实际实现内容。
+6. 测试命令。
+7. 测试结果。
+8. 启动检查结果。
+9. 视觉检查结果。
+10. 已知限制。
+11. 未完成事项。
+12. 人工验收步骤。
+
+保留全部历史记录，不得覆盖或删除。
+
+### 文档真实性
+
+不得声称：
+
+- P3-E 已完成真实 LLM 验收。
+- A 股历史行情已通过真实验收。
+- Demo 使用真实市场数据。
+- P4-B2 图表系统已经完成。
+- P4-B3 Agent Observability 已完成。
+- StockMind 已部署至生产环境。
+- 未执行的测试已经通过。
+- 未执行的人工视觉验收已经通过。
+
+不得修改 P3-D 原有验收结论。
+
+---
+
+## 18. 最终验收标准
+
+P4-B1 必须满足：
+
+- UI 具有统一的 StockMind 品牌设计。
+- 默认深色主题具有专业金融终端风格。
+- 页面布局相比 P4-A 有实质性改善。
+- Header 更紧凑。
+- Sidebar 不再堆积大量技术说明。
+- 研究操作清晰。
+- 首页空状态经过重新设计。
+- 关键指标展示更加专业。
+- 财务数字更加易读。
+- 报告信息层级更加清晰。
+- Demo / Real 模式安全机制完整保留。
+- 数据来源及限制仍然明确。
+- 不引入虚构行情、指标或 Agent 轨迹。
+- 不修改核心金融计算逻辑。
+- 不破坏原有 CLI 和 Agent。
+- 不引入重复执行问题。
+- 新增测试通过。
+- 完整回归测试结果如实报告。
+- 五份指定文档全部同步。
+
+如果仅完成主题颜色修改，不能宣布 P4-B1 完成。
+
+如果人工视觉验收尚未执行，应明确标记为等待人工 Review。
+
+---
+
+## 19. 最终输出格式
+
+完成后请提供以下总结：
+
+### A. Implementation Status
+
+实际完成状态及未完成事项。
+
+### B. Changed Files
+
+列出所有新增和修改文件，并说明作用。
+
+### C. Design System
+
+说明实际使用的：
+
+- 颜色。
+- 字体。
+- 间距。
+- 卡片样式。
+- 状态颜色。
+- 样式管理方式。
+
+### D. Before vs After
+
+具体说明 P4-A 与 P4-B1 的差异。
+
+包括：
+
+- Header。
+- Sidebar。
+- Research Controls。
+- 首页空状态。
+- Key Metrics。
+- Research Workspace。
+- Full Report。
+- 错误状态。
+
+### E. Architecture
+
+说明：
+
+- 新增 UI 组件。
+- 格式化模块。
+- 样式模块。
+- 是否修改 Adapter。
+- 如何保持现有 Agent 和 Provider 行为。
+
+### F. Safety & Data Integrity
+
+说明：
+
+- Demo / Real 隔离。
+- API Key 阻断。
+- 费用确认。
+- 数据来源标识。
+- 缺失数据处理。
+- HTML 注入防护。
+- rerun 防重复执行。
+
+### G. Testing
+
+报告：
+
+- 新增测试数量。
+- 新增测试结果。
+- 完整测试结果。
+- 失败及跳过数量。
+- 实际测试命令。
+- P2 Benchmark 回归结果。
+- Streamlit 启动结果。
+
+### H. Visual Validation
+
+如实说明：
+
+- 是否实际启动服务。
+- 是否使用浏览器。
+- 是否检查实际渲染。
+- 是否存在截图。
+- 尚未完成的人工验收。
+
+### I. Documentation
+
+确认五份指定文档是否同步。
+
+### J. Known Limitations
+
+列出当前限制、未完成事项和后续阶段边界。
+
+### K. Manual Review
+
+提供实际启动命令及人工验收步骤。
+
+最后执行：
+
+    git status --short
+    git diff --stat
+    git diff --check
+
+报告最终 Git 工作区状态。
+
+**不要 commit，不要 push，不要创建 tag 或 release。完成后等待人工 Review。**
+````
+
+### 完整恢复开发 Prompt
+
+````markdown
+# StockMind P4-B1 — Resume Interrupted Development
+
+Codex 使用额度已经恢复。请继续之前因 usage limit 中断的 P4-B1 开发任务。
+
+
+
+**这是断点续做，不是新的开发阶段。之前完整的 P4-B1 Prompt 及其全部验收要求仍然有效。**
+
+## 1. 恢复工作现场
+
+当前已提交的稳定基线为：
+
+- Repository: StockMind-AaLu
+- Branch: main
+- Commit: 6ceeda9
+- P4-A 完整测试基线：443 passed
+
+实际项目目录：
+
+
+
+`/Users/luyanran/Downloads/StockMind-AaLu`
+
+
+
+上次中断前使用的临时工作目录：
+
+
+
+`/tmp/stockmind-p4b1-work`
+
+
+
+上次报告修改了 6 个文件，新增 372 行，删除 1 行，包括：
+
+- app/ui/adapter.py
+- app/ui/components.py
+- app/ui/formatting.py
+- 其他主题及样式相关文件。
+
+请首先检查实际项目目录和临时工作目录的 Git 状态、文件内容和差异。
+
+
+
+确认哪些修改已经完成，哪些尚未同步，哪些在中断时处于不完整状态。
+
+
+
+如果临时目录仍然存在，请检查并复用已经完成且正确的修改，安全地同步至实际项目目录。
+
+
+
+如果存在冲突或无法确认修改归属，不要直接覆盖，先报告问题。
+
+
+
+禁止使用 git reset --hard、git clean 或其他可能丢失已有工作的操作。
+
+
+
+不要在临时目录中完成开发后遗漏实际仓库的同步。
+
+## 2. 继续剩余开发
+
+上次已经初步实现：
+
+- 深色 Design System。
+- 可复用 UI 组件。
+- 金融数字格式化。
+- Adapter 的部分展示层调整。
+- 动态文本转义及本地样式。
+
+以上完成状态必须通过实际代码确认，不要仅依据上次的进度描述。
+
+
+
+继续完成原始 P4-B1 Prompt 中尚未实现的全部内容，重点包括：
+
+- 主页面布局重构。
+- 紧凑的品牌 Header。
+- Research Controls。
+- Advanced Settings。
+- 首页空状态重构。
+- 六项关键指标展示。
+- 分区 Research Workspace。
+- 财务数据格式化。
+- Sources & Evidence。
+- Full Report 与 JSON 展示。
+- Loading、Partial、Error 状态处理。
+- 响应式布局及可访问性。
+
+最终效果必须明显区别于 P4-A，而不只是修改背景颜色。
+
+
+
+保留所有已经完成且正确的工作，不要无意义地重新实现。
+
+## 3. 保留现有安全与架构约束
+
+- 不修改核心 Agent 和金融计算逻辑。
+- 不破坏 Demo / Real 隔离。
+- 保留 API Key 检查及逐次费用确认。
+- 保留 Provider 限流和超时处理。
+- 保留 Session State 和 rerun 防重复执行。
+- 不虚构金融数据、证据或 Agent 执行轨迹。
+- 不调用真实金融 API 或付费 LLM。
+- 不提前进入 P4-B2 或 P4-B3。
+- 不引入 React、Next.js 或独立后端。
+
+## 4. 完成测试与验收
+
+完成剩余开发后执行：
+
+- 新增 P4-B1 测试。
+- 原有 P4-A UI 和 Adapter 测试。
+- Reporting 相关回归测试。
+- 完整 pytest。
+- P2 Benchmark 回归检查。
+- compileall。
+- git diff --check。
+- Streamlit 本地启动及健康检查。
+
+不得删除、跳过或削弱已有测试。
+
+
+
+如果具有浏览器能力，请检查实际页面渲染，否则明确标记人工视觉验收待完成。
+
+## 5. 文档同步
+
+必须同步更新：
+
+- README.md
+- README.zh-CN.md
+- docs/engineering-notes.md
+- docs/engineering-notes.zh-CN.md
+- docs/codex-log.md
+
+中英文文档必须与实际实现一致。
+
+
+
+codex-log.md 必须保留历史记录，并追加完整原始 P4-B1 Prompt、本次恢复开发 Prompt、断点恢复情况、实际实现内容、测试命令、测试结果及未完成事项。
+
+
+
+不要重复记录已经完整保存的同一份原始 Prompt。
+
+
+
+不得声称 P3-E、A 股历史行情真实验收、P4-B2、P4-B3 或生产部署已经完成。
+
+## 6. 最终交付
+
+请直接继续执行开发，不要仅提供恢复计划。
+
+
+
+按照原始 P4-B1 Prompt 的 A–K 输出格式报告最终结果，并额外说明：
+
+- 上次中断的代码是否成功保留。
+- 哪些已有代码得到了复用。
+- 哪些代码需要重新实现。
+- 实际项目目录是否已经同步全部修改。
+
+最后在实际项目目录执行：
+
+
+
+git status --short\
+git diff --stat\
+git diff --check
+
+
+
+如果再次接近额度限制，优先安全保存当前修改，并记录清晰的恢复检查点。
+
+
+
+不要 commit，不要 push，不要创建 tag 或 release。
+
+
+
+完成后等待人工 Review。
+````
+
+### 开发前检查与断点恢复（Codex 决策摘要）
+
+- 实际项目为 `/Users/luyanran/Downloads/StockMind-AaLu`，main / `6ceeda9`；首次及恢复时
+  工作区均干净，P4-A 基线 443 项。未发现用户冲突修改。
+- 临时目录 `/tmp/stockmind-p4b1-work` 仍存在，是受控文件副本而非 Git 仓库（没有 .git）。
+  逐文件与实际仓库比较，确认 10 个差异文件：5 个新增、5 个修改。实际内容已包含
+  主页面重做和测试，比恢复 Prompt 描述的 6 个文件更完整；以文件内容为准。
+- 已复用深色 CSS、主题加载器、纯格式化函数、转义组件、Adapter 展示字段、主页面及
+  已有测试，没有重写或丢弃这些实现。取回中断前实际测试结果 119 passed（3.09 s）。
+- 已通过 git apply --check 后，用此前授权的 git apply 将全部 10 项同步至 Downloads。
+  没有 reset、clean、回滚、Commit/Push。随后补充 6 个页面测试，完成五份文档。
+- 不需要重新实现原有模块。唯一中间测试修正是读取 AppTest expander 的正确 proto
+  属性，仍检查默认折叠状态。最终验证在实际仓库进行，而非仅在临时目录通过。
+
+### 设计与实现
+
+- 定位为 StockMind / AI Equity Research Terminal；紧凑原创文字标识、Demo/Real
+  模式标记，无 Live 暗示。深色设计系统使用本地样式和 Streamlit 主题；无图片生成、
+  CDN 字体、JavaScript、Node/React 或独立后端。
+- 主区域 Research Controls 放置股票、模式、适用的 Provider 和 Run Research；
+  配置阻断及逐次费用确认在操作附近。Advanced Settings 和覆盖限制置于默认折叠侧栏。
+- 首页为 Awaiting research、操作指引和三个真实能力说明，不展示假行情或执行记录。
+- 结果为 Research Overview、实际状态和来源、六项核心指标，以及 Overview/Market/
+  Technical/Financials & Valuation/Risk/Sources & Evidence 六个工作区。
+- 财务数据按 K/M/B/T 展示；倍数 x；收益保留正负号，只有收益使用方向颜色；风险和估值
+  指标保持中性。零值保留，缺失/非有限/无效输入为 N/A；不创造买卖信号或综合风险分数。
+- 财报币种在当前报告契约中未知，明确 N/A，不用报价币种填补。带时区的时刻显示 UTC，
+  naive 时间标注 timezone unknown，日期保持日期；as_of 不使用生成/获取时间补齐。
+- Adapter 最小扩展：从已有首个匹配、有 source 且 metric 名称正确的观测复制 MA/MACD/
+  drawdown，附原 inputs/source/timestamp/note；不计算指标，不修改报告 Schema。
+- 样式 CSS 与页面分离，卡片/表格 HTML 所有动态内容通过 html.escape，动态类白名单；
+  Full Markdown 保留 HTML 禁用渲染，结构化 JSON 独立折叠。原有 Markdown renderer 和
+  旧 Gradio 完全不改。
+- P4-A 模式隔离、密钥阻断、逐次费用确认、限流/超时文案、Session State 去重、错误归属
+  和秘密清理保留。未修改 Agent 调用、金融公式、Provider、Evaluation 或评分标准。
+
+### 实际修改文件（15 个）
+
+新增 5 个：
+
+1. `app/ui/components.py`：转义的 Header、指标、表格、正文/列表、空状态组件。
+2. `app/ui/formatting.py`：纯数字、币种、倍数、百分比、财务单位、日期时间格式化。
+3. `app/ui/theme.py`：通过 package resource 读取本地样式。
+4. `app/ui/styles.css`：颜色/间距 token、响应式网格、卡片、表格及品牌样式。
+5. `tests/test_ui_presentation.py`：55 个展示与观测映射测试。
+
+修改 10 个：
+
+6. `.streamlit/config.toml`：默认 dark 与品牌色，已有本地绑定/安全设置不变。
+7. `app/ui/streamlit_app.py`：实质性布局和信息层级重做，保留提交回调机制。
+8. `app/ui/adapter.py`：仅展示所需的技术观测及 inputs provenance。
+9. `pyproject.toml`：将 styles.css 纳入 app.ui package data；依赖版本未改。
+10. `tests/test_streamlit_ui.py`：保留原有 11 项行为测试并更新定位，新增 6 项页面测试。
+11. `README.md`：终端定位、布局、操作方式、当前阶段和限制。
+12. `README.zh-CN.md`：语义一致的中文说明。
+13. `docs/engineering-notes.md`：Design System、映射/安全、测试与未定位失败。
+14. `docs/engineering-notes.zh-CN.md`：同步中文工程说明。
+15. `docs/codex-log.md`：追加原始/恢复 Prompt、恢复过程和真实结果，不覆盖历史。
+
+### 实际测试命令与结果
+
+使用现有 Python 3.12.8 / Streamlit 1.67.0 / pytest 9.2.0，没有安装或升级依赖。
+新增测试 61 项：55 个纯展示/映射案例 + 6 个 AppTest。原有 443 项行为约束保留；
+仅更改卡片定位（原 st.metric 变为语义化 dt/dd）及 tabs 数量，未削弱行为断言。
+
+恢复测试结果：119 passed（3.09 s）。补充页面测试的首轮 17 项中，16 passed、1 failed
+（3.68 s）；`test_terminal_controls_empty_state_and_settings_have_clear_hierarchy` 使用了
+不存在的 Expander.expanded，修为 Expander.proto.expanded。然后副本定向 125 passed
+（4.07 s），旧 P4-A 行为断言仍全部执行。
+
+实际仓库：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_ui_presentation.py tests/test_streamlit_ui.py tests/test_ui_adapter.py tests/test_finalize.py tests/test_report_schema.py -v -p no:cacheprovider
+```
+
+**140 passed / 0 failed / 0 skipped，3.94 s**。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider
+```
+
+首轮 **501 passed / 3 failed / 0 skipped，24.49 s**，失败为：
+
+- `tests/test_benchmark.py::test_combined_runner_keeps_original_suite_results_and_raw_evidence`：
+  completed_with_failures != completed_with_unsupported。
+- `tests/test_benchmark.py::test_denominators_and_unsupported_are_preserved`：safe termination
+  numerator 9 != 10。
+- `tests/test_benchmark.py::test_repeatability_uses_independent_runs_and_stable_fields`：
+  共享结果可靠性 10 pass / 1 fail / 1 unsupported、恢复 6/8；同次重复运行返回 11/0/1、7/8。
+
+这些断言共用一个 module fixture；初始 pytest 摘要未打印具体失败的可靠性 case。
+未认定为已确认 UI 回归，也未直接归为历史问题。根因尚未确定。未修改 Evaluation、
+failure injection、timeout budget 或评分要求。
+
+有限复核：停止本地服务后，在当前工作区和通过 git show 读取的独立 `6ceeda9` 基线快照
+各执行一次以下三个节点（基线使用同一 .venv Python 绝对路径）：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_benchmark.py::test_combined_runner_keeps_original_suite_results_and_raw_evidence tests/test_benchmark.py::test_denominators_and_unsupported_are_preserved tests/test_benchmark.py::test_repeatability_uses_independent_runs_and_stable_fields -vv -p no:cacheprovider
+```
+
+当前 **3 passed（1.18 s）**；基线 **3 passed（1.15 s）**。只做一次完整复跑：
+同一完整 pytest 命令得到 **504 passed / 0 failed / 0 skipped，22.60 s**。
+保留首轮失败，不把后续通过描述为根因已解决；没有无限重跑。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4b1-benchmark
+PYTHONPYCACHEPREFIX=/tmp/stockmind-p4b1-pycache .venv/bin/python -m compileall -q app tests web
+```
+
+Benchmark 退出 0，completed_with_unsupported。P2-A completion/grounding 12/12，
+macro P/R/F1 1.0；P2-B 11 pass / 0 fail / 1 unsupported，Safe Termination 10/10，
+Recovery 7/8，Safety Violation Count 0。产物为临时目录中的 evaluation-results.json
+和 evaluation-report.md，不提交。compileall 单独执行退出 0。
+
+### 启动与视觉验证
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m streamlit run app/ui/streamlit_app.py --server.port 8507
+curl --fail --silent --write-out '\nhealth_http=%{http_code}\n' http://127.0.0.1:8507/_stcore/health
+curl --fail --silent --output /tmp/stockmind-p4b1-index.html --write-out 'index_http=%{http_code}\n' http://127.0.0.1:8507/
+```
+
+在实际仓库授权启动本地服务，健康响应 ok，健康及首页 HTTP 200，验证后已停止。
+读取运行时配置确认 theme.base=dark、品牌色 #38D6B4、背景 #0B1019、文字 #F1F5F9、
+server.address=127.0.0.1、gatherUsageStats=False。无金融或付费 LLM 请求。
+
+AppTest 实际验证首页、Demo 结果、无 Key Real、错误/部分/运行状态，但不是浏览器像素
+测试。当前工具目录没有可用浏览器执行接口，没有浏览器操作、真实渲染截图或人工视觉
+验收结论；不得把 HTTP 200 或 AppTest 当作视觉通过。
+
+### 文档、范围与最终同步
+
+五份指定文档同步完成；双语 README/Engineering Notes 相对链接及锚点检查无误。
+日志保留此前 173,722 字节原文，完整原始 P4-B1 Prompt 和恢复 Prompt 各记录一次。
+最终 15 个文件（5 新增、10 修改）全部同步到实际 Downloads 仓库；已逐文件比对副本。
+核对 HEAD 内容确认核心 Agent、Workflow/State/Checkpoint、Providers/金融计算、
+报告 Schema/assembler/Markdown renderer、Evaluation、CLI、旧 Gradio、P3-D 记录均未变。
+真实 .env 未改动，无新增依赖版本或外部金融/LLM 请求。
+
+最终在实际仓库执行 `git status --short`、`git diff --stat`、`git diff --check`；
+工作区保留本轮修改，暂存区为空，HEAD 仍为 6ceeda9。
+
+### 已知限制与人工验收待办
+
+- P4-B1 实现与离线测试完成，等待人工视觉/交互 Review；首轮 Benchmark 波动根因待定位。
+- 当前使用 Streamlit 原生响应式控件与自定义自适应网格，实际窄窗溢出、对比度、Header
+  和侧栏折叠可用性需人工确认；没有截图，不宣传视觉验收已通过。
+- Unknown 财报币种/期间不会猜测，DCF 缺失维持 N/A；Demo 仍为固定脚本合成数据，
+  不代表自主模型决策或实时行情。
+- P3-E、A 股历史真实验收、P4-B2 图表、P4-B3 完整 Trace、P4-C 加固、生产部署均未完成。
+  没有改变原有同步请求取消限制或单实例限流范围。
+- 人工步骤：激活 .venv，运行 `python -m streamlit run app/ui/streamlit_app.py`，打开
+  localhost:8501；检查深色首页、紧凑 Header/Research Controls、Advanced Settings；
+  AAPL Demo 检查六指标、财务 K/M/B/T、DCF=N/A、来源/时期与 Markdown/JSON；
+  rerun/展开区不得新增研究；改 MSFT 应清空旧报告；无 Key 切 Real 即使勾选同意也不能执行；
+  非法代码须显示错误；缩窄窗口检查折行与控件。此次 Review 不执行付费请求。
+- 无需重新实现中断前代码，已复用且同步至实际仓库；后续可直接基于 Downloads 工作区 Review。
+- 没有 Commit / Push / Tag / Release，Git HEAD 保持 6ceeda9。

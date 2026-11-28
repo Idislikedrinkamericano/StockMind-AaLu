@@ -1,7 +1,6 @@
 """Run with: python -m streamlit run app/ui/streamlit_app.py"""
 from __future__ import annotations
 
-import math
 import sys
 import uuid
 from pathlib import Path
@@ -13,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.ui import adapter
+from app.ui import adapter, components as c, formatting as f
+from app.ui.theme import stylesheet
 
 
 def clear_result():
@@ -36,144 +36,223 @@ def queue_submission():
     st.session_state["confirmation"] = False
 
 
+
+def html(content):
+    # Components escape every dynamic field; only repository-owned CSS/markup is trusted.
+    st.markdown(content, unsafe_allow_html=True)
+
+
 def show_text(value):
-    st.write(value if value not in (None, "", "Not covered in this phase.") else "Not available")
-
-
-def metric(label, value, *, percent=False):
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-        display = f"{value:.2%}" if percent else f"{value:,.2f}"
-    else:
-        display = "Not available"
-    st.metric(label, display)
+    html(c.prose(value if value not in (None, "", "Not covered in this phase.") else "N/A"))
 
 
 def render_result(result):
     labels = {"success": "Completed", "partial": "Partially completed", "restricted": "Upstream service restricted",
               "error": "Failed", "timeout": "Timed out", "no_data": "No usable data", "configuration": "Configuration required",
               "confirmation": "Confirmation required", "invalid": "Invalid stock symbol"}
-    st.subheader("Analysis Status")
+    report = result.report or {}
+    html(c.research_heading(result.symbol or "No valid symbol", result.mode, f.timestamp(report.get("generated_at"))))
     label = labels.get(result.status, "Incomplete")
     if result.status == "success":
         st.success(label)
     elif result.status in {"partial", "restricted", "configuration", "confirmation"}:
-        st.warning(label)
+        st.warning(label + (" — missing fields remain N/A." if result.status == "partial" else ""))
     else:
         st.error(label)
-    st.caption(f"{result.symbol or 'No valid symbol'} · {result.mode} Mode · Agent status: {result.agent_status or 'not started'}")
+    st.caption(f"Agent status: {result.agent_status or 'not started'}")
     for message in result.messages:
         st.warning(message)
-    if result.mode == "Demo":
-        st.info(adapter.DEMO_NOTICE)
     if not result.report:
         return
     if result.status not in {"success", "partial"}:
-        st.caption("The safe report below belongs to this incomplete run. It is not a successful analysis.")
-    report, quote = result.report, result.quote
-    km = report.get("key_metrics") or {}
-    st.subheader("Research Summary")
-    show_text(report.get("summary"))
-    st.caption(f"Report generated at: {report.get('generated_at') or 'Not available'}")
-    with st.container(border=True):
-        columns = st.columns(4)
-        with columns[0]:
-            metric("Available price", km.get("price"))
-            st.caption(f"Currency: {quote.get('currency') or 'Not available'}")
-        with columns[1]:
-            metric("RSI", km.get("rsi"))
-        with columns[2]:
-            metric("P/E", km.get("pe"))
-        with columns[3]:
-            metric("Annualized volatility", km.get("annualized_volatility"), percent=True)
-    market, technical, financial, risks, sources = st.tabs([
-        "Market Data", "Technical Indicators", "Fundamentals & Valuation", "Risk Assessment", "Sources & Limitations"])
-    with market:
-        show_text(report.get("market_analysis"))
-        for key, label in (("source", "Price source"), ("data_period", "Price type / period"),
-                           ("as_of", "Market as-of date"), ("timestamp", "Data retrieved at")):
-            st.write(f"**{label}:** {quote.get(key) or 'Not available'}")
-        st.caption("Retrieval time is not the exchange quote time. A daily close is not a live quote.")
-        if quote.get("note"):
-            st.info(quote["note"])
-        st.write(f"**Historical window:** {km.get('period') or 'Not available'}")
-        st.markdown("#### Company news")
-        show_text(report.get("news_analysis"))
-    with technical:
-        show_text(report.get("technical_analysis"))
-        metric("Maximum drawdown", km.get("max_drawdown"), percent=True)
-        st.caption("MA and MACD are shown only in the Agent's technical narrative when available; the UI computes no indicators.")
-    with financial:
-        show_text(report.get("financial_analysis"))
-        show_text(report.get("valuation_analysis"))
-        with st.expander("Financial periods, valuation inputs and assumptions"):
-            st.json({"financial_metadata": km.get("financial_metadata", {}),
-                     "valuation_metadata": km.get("valuation_metadata", {})})
-        st.caption("Missing financial data is unavailable. Unknown cash-flow semantics do not support DCF.")
-    with risks:
-        show_text(report.get("risk_analysis"))
-        show_text(report.get("conclusion"))
-    with sources:
-        st.write("Sources from collected observations (not a list of installed providers):")
-        if result.sources:
-            st.dataframe(result.sources, hide_index=True)
-        else:
-            st.info("Not available — no sourced observations.")
-        st.write("**Recorded tool execution attempts:** " + (", ".join(result.tool_calls) or "None"))
-        st.caption("A recorded attempt may fail; it is not proof that data was obtained.")
-        for item in report.get("uncertainty", []):
-            show_text(item)
-    with st.expander("Full Report"):
-        st.markdown(result.markdown)
+        st.caption("This safe report belongs to an incomplete run. It is not a successful analysis.")
+    km, quote = report.get("key_metrics") or {}, result.quote
+    sources = km.get("data_sources") or []
+    show_text("Sources: " + (", ".join(str(source) for source in sources) or "N/A"))
+    html(c.metric_grid([
+        ("Available Price", f.money(km.get("price"), quote.get("currency")), "Currency: " + f.text(quote.get("currency"))),
+        ("Historical Return", f.percentage(km.get("change"), signed=True), "Window: " + f.text(km.get("period")), f.return_tone(km.get("change"))),
+        ("RSI", f.number(km.get("rsi"), 1), "Observed indicator · no trade signal"),
+        ("P/E", f.multiple(km.get("pe")), "Multiple · see valuation periods"),
+        ("Annualized Volatility", f.percentage(km.get("annualized_volatility")), "Observed historical risk"),
+        ("Max Drawdown", f.percentage(km.get("max_drawdown")), "Observed peak-to-trough decline"),
+    ]))
+    with st.container(key="terminal_workspace"):
+        overview, market, technical, financial, risks, evidence = st.tabs([
+            "Overview", "Market", "Technical", "Financials & Valuation", "Risk", "Sources & Evidence"])
+        with overview:
+            st.subheader("Research Summary")
+            show_text(report.get("summary"))
+            left, right = st.columns(2)
+            with left:
+                st.markdown("#### Bull Case")
+                html(c.bullet_list(report.get("bull_case")))
+            with right:
+                st.markdown("#### Bear Case")
+                html(c.bullet_list(report.get("bear_case")))
+            st.markdown("#### Research conclusion")
+            show_text(report.get("conclusion"))
+            with st.expander("Uncertainties & coverage limitations"):
+                html(c.bullet_list(report.get("uncertainty")))
+        with market:
+            html(c.table(["Market field", "Observed value"], [
+                ("Available price", f.money(km.get("price"), quote.get("currency"))),
+                ("Currency", f.text(quote.get("currency"))),
+                ("Price source", f.text(quote.get("source"))),
+                ("Price type / period", f.text(quote.get("data_period"))),
+                ("Market as-of date", f.timestamp(quote.get("as_of"))),
+                ("Data retrieved at", f.timestamp(quote.get("timestamp"))),
+                ("Historical window", f.text(km.get("period"))),
+                ("Historical return", f.percentage(km.get("change"), signed=True)),
+            ], caption="Retrieval time is not the market quote time. A daily close is not a live quote."))
+            if quote.get("note"):
+                show_text(quote["note"])
+            with st.expander("Market narrative & observed range"):
+                show_text(report.get("market_analysis"))
+            st.markdown("#### Company news")
+            show_text(report.get("news_analysis"))
+        with technical:
+            ma = result.technical.get("calculate_ma") or {}
+            macd = result.technical.get("calculate_macd") or {}
+            macd_values = macd.get("value") if isinstance(macd.get("value"), dict) else {}
+            ma_inputs = ma.get("inputs") or {}
+            html(c.table(["Indicator", "Observed value", "Basis"], [
+                ("RSI", f.number(km.get("rsi"), 1), "Relative strength; not a trade signal"),
+                ("Moving Average", f.number(ma.get("value")), "Window: " + f.text(ma_inputs.get("window")) + " bars · " + f.text(ma_inputs.get("period"))),
+                ("MACD", f.number(macd_values.get("macd"), 3), "Price-derived value; currency not inferred"),
+                ("MACD signal", f.number(macd_values.get("signal"), 3), "Observed signal line"),
+                ("MACD histogram", f.number(macd_values.get("histogram"), 3), "Observed histogram value"),
+                ("Annualized volatility", f.percentage(km.get("annualized_volatility")), "Historical annualized risk"),
+                ("Maximum drawdown", f.percentage(km.get("max_drawdown")), "Historical peak-to-trough decline"),
+            ], caption="Values are copied from existing metrics and sourced tool observations. No indicators are calculated in the UI."))
+            with st.expander("Technical narrative & input provenance"):
+                show_text(report.get("technical_analysis"))
+                st.json(result.technical)
+        with financial:
+            st.markdown("#### Financial snapshot")
+            html(c.metric_grid([
+                ("Revenue", f.compact_number(km.get("revenue")), "Statement currency: N/A"),
+                ("Net Income", f.compact_number(km.get("net_income")), "Statement currency: N/A"),
+                ("EBITDA", f.compact_number(km.get("ebitda")), "Statement currency: N/A"),
+                ("Free Cash Flow", f.compact_number(km.get("free_cash_flow")), "Statement currency: N/A"),
+            ]))
+            st.caption("K / M / B / T scale the reported amounts only. Statement currency is not supplied by the current report contract; it is not inferred from the quote currency.")
+            html(c.table(["Balance / earnings field", "Reported value"], [
+                ("Total debt", f.compact_number(km.get("total_debt"))),
+                ("Cash", f.compact_number(km.get("cash"))),
+                ("EPS", f.number(km.get("eps"))),
+            ], caption="Currency unavailable. Financial periods may be unknown or mixed; see input metadata below."))
+            st.markdown("#### Valuation")
+            html(c.metric_grid([
+                ("P/E", f.multiple(km.get("pe")), "Price / earnings"),
+                ("EV / EBITDA", f.multiple(km.get("ev_ebitda")), "Enterprise value / EBITDA"),
+                ("FCF Yield", f.percentage(km.get("fcf_yield")), "Observed yield; no valuation signal"),
+                ("DCF / Share", f.number(km.get("dcf_intrinsic_value")), "Currency: N/A · requires confirmed inputs"),
+            ]))
+            with st.expander("Financial periods, valuation inputs and assumptions"):
+                show_text(report.get("financial_analysis"))
+                show_text(report.get("valuation_analysis"))
+                st.json({"financial_metadata": km.get("financial_metadata", {}),
+                         "valuation_metadata": km.get("valuation_metadata", {})})
+            st.caption("Missing DCF remains N/A. Unknown cash-flow semantics cannot support a DCF estimate.")
+        with risks:
+            drawdown = result.technical.get("calculate_drawdown") or {}
+            dd = drawdown.get("value") if isinstance(drawdown.get("value"), dict) else {}
+            html(c.metric_grid([
+                ("Annualized Volatility", f.percentage(km.get("annualized_volatility")), "Historical risk, not a probability"),
+                ("Max Drawdown", f.percentage(km.get("max_drawdown")), "Historical decline"),
+                ("Current Drawdown", f.percentage(dd.get("current_drawdown")), "From sourced drawdown observation"),
+            ]))
+            show_text(report.get("risk_analysis"))
+            st.markdown("#### Bear Case")
+            html(c.bullet_list(report.get("bear_case")))
+            st.markdown("#### Uncertainties")
+            html(c.bullet_list(report.get("uncertainty")))
+        with evidence:
+            if result.sources:
+                rows = []
+                for item in result.sources:
+                    inputs = item.get("inputs") or {}
+                    rows.append((item.get("source"), item.get("tool"),
+                                 item.get("data_period") or item.get("period") or inputs.get("period") or "unknown",
+                                 f.timestamp(item.get("timestamp")), f.timestamp(item.get("as_of"))))
+                html(c.table(["Source", "Data / tool", "Period", "Retrieved at", "Market as-of"], rows,
+                             caption="Collected observation sources only. N/A means unavailable; unknown periods are not inferred."))
+            else:
+                st.info("N/A — no sourced observations.")
+            with st.expander("Source metadata & valuation provenance"):
+                st.json({"sources": result.sources, "financial_metadata": km.get("financial_metadata", {}),
+                         "valuation_metadata": km.get("valuation_metadata", {})})
+            with st.expander("Recorded tool execution attempts"):
+                show_text(", ".join(result.tool_calls) or "None")
+                st.caption("A recorded attempt may fail; it is not proof that data was obtained. This is not a live Agent trace.")
+            html(c.bullet_list(report.get("uncertainty")))
+    with st.expander("Full Research Report"):
+        st.markdown(result.markdown)  # Existing sanitized Markdown; HTML is disabled.
+    with st.expander("Developer details · structured JSON"):
         st.json(report)
 
 
-def main():
-    st.set_page_config(page_title="StockMind | Stock Research", layout="wide", initial_sidebar_state="expanded")
-    load_dotenv(ROOT / ".env", override=False)
-    st.markdown("""<style>
-        .block-container { max-width: 1200px; padding-top: 2.4rem; }
-        h1 { letter-spacing: -0.045em; }
-        [data-testid="stMetricValue"] { font-size: 1.7rem; }
-        [data-testid="stSidebar"] { border-right: 1px solid rgba(128,128,128,.15); }
-        [data-testid="stSidebar"] h2 { letter-spacing: -.025em; }
-    </style>""", unsafe_allow_html=True)
-    busy = st.session_state.get("busy", False) or bool(st.session_state.get("pending"))
+def render_settings(mode, config):
     with st.sidebar:
-        st.markdown("## Research Settings")
-        st.caption("Single-stock research workspace")
-        st.text_input("Stock Symbol", value="AAPL", placeholder="AAPL / MSFT / 600519 / 000001",
-                      key="symbol", on_change=clear_result, disabled=busy)
-        mode = st.radio("Execution Mode", ["Demo", "Real"], key="mode", on_change=clear_result, disabled=busy)
+        st.markdown("### Terminal Settings")
+        st.caption("Single-stock research · local session")
+        with st.expander("Advanced Settings"):
+            if mode == "Demo":
+                st.write("Fixed scripted tool sequence through LangGraph. No autonomous LLM decisions, real LLM calls or financial API requests.")
+                st.write("Synthetic Mock data is generated for the selected symbol. USD is used even for A-share codes; the sample is not market-specific.")
+            else:
+                if config:
+                    show_text(adapter._sanitize(f"LLM: {config.llm_provider} / {config.model}"))
+                    st.caption(f"Limits: {config.max_iterations} LLM steps · {config.deadline:g}s run · {config.llm_timeout:g}s LLM · {config.tool_timeout:g}s tool. No automatic retries.")
+                st.write("Use STOCKMIND_LLM_PROVIDER / STOCKMIND_LLM_MODEL and the matching OPENAI_API_KEY or ANTHROPIC_API_KEY in the server environment or local .env. Restart after configuration changes. Never paste keys into the page.")
+                st.caption("Cost depends on model, endpoint and token usage; it cannot be reliably estimated here. Limits are not a monetary cap.")
+                st.caption("Six-digit A-share codes require AkShare. Real means external requests, not guaranteed live quotes. No Mock fallback.")
+        with st.expander("Coverage & data policy"):
+            st.write("Existing US and Shanghai/Shenzhen stock syntax only. A-share leading zeros are preserved. Financial data and valuation coverage depend on the selected provider.")
+            st.write("Reports use tool observations. Missing fields remain N/A; unknown financial periods are disclosed. P3-E real LLM E2E and A-share historical acceptance are still pending.")
+        st.caption("For research and educational purposes only. Not financial advice.")
+
+
+def main():
+    st.set_page_config(page_title="StockMind | Research Terminal", layout="wide", initial_sidebar_state="collapsed")
+    load_dotenv(ROOT / ".env", override=False)
+    st.markdown("<style>" + stylesheet() + "</style>", unsafe_allow_html=True)
+    html(c.header(st.session_state.get("mode", "Demo")))
+    busy = st.session_state.get("busy", False) or bool(st.session_state.get("pending"))
+    config = None
+    with st.container(key="research_controls"):
+        st.caption("RESEARCH CONTROLS · Set the scope, then run the Agent")
+        symbol_col, mode_col, provider_col, action_col = st.columns([1.25, 1.3, 1.15, 1], vertical_alignment="bottom")
+        with symbol_col:
+            st.text_input("Stock Symbol", value="AAPL", placeholder="AAPL / 600519 / 000001",
+                          key="symbol", on_change=clear_result, disabled=busy)
+        with mode_col:
+            mode = st.radio("Execution Mode", ["Demo", "Real"], horizontal=True, key="mode", on_change=clear_result, disabled=busy)
+        with provider_col:
+            if mode == "Real":
+                st.selectbox("Financial Provider", ["yfinance", "akshare"], key="provider", on_change=clear_result, disabled=busy)
+            else:
+                st.caption("DATA PROVIDER")
+                st.write("Mock · offline")
         blocked = False
         if mode == "Demo":
-            st.info(adapter.DEMO_NOTICE)
-            st.caption("Fixed scripted tool sequence through LangGraph, using the existing synthetic Mock Provider. No autonomous LLM decisions or real requests.")
-            st.caption("Supported symbol syntax follows existing US / A-share validation. Mock data uses USD and is not market-specific, including for A-share codes.")
+            st.caption(adapter.DEMO_NOTICE + " Fixed scripted sequence; no autonomous LLM decisions or real requests.")
         else:
-            st.selectbox("Financial Provider", ["yfinance", "akshare"], key="provider", on_change=clear_result, disabled=busy)
-            st.caption("Six-digit A-share codes require AkShare. Provider selection is explicit; no Mock fallback.")
             request = adapter.ResearchRequest(st.session_state["symbol"], "Real", st.session_state["provider"])
             config, reasons = adapter.real_configuration(request)
             for reason in reasons:
                 st.warning(reason)
-            if config:
-                st.caption(adapter._sanitize(f"LLM: {config.llm_provider} / {config.model}"))
-                st.caption(f"Limits: {config.max_iterations} LLM steps · {config.deadline:g}s run · {config.llm_timeout:g}s LLM · {config.tool_timeout:g}s tool. No automatic retries.")
-            st.caption("Configure STOCKMIND_LLM_PROVIDER / STOCKMIND_LLM_MODEL and the matching OPENAI_API_KEY or ANTHROPIC_API_KEY in the server environment or local .env. Restart after configuration changes. Never paste keys here.")
-            st.warning("Real requests may incur LLM charges. Cost depends on the configured model, endpoint and token usage; it cannot be estimated reliably here.")
+            st.caption("Real Mode sends external requests and may incur LLM charges. Review model and limits in Advanced Settings (sidebar).")
             confirmed = st.checkbox("I confirm real requests and potential LLM charges for this run.", key="confirmation", disabled=busy)
             blocked = bool(reasons) or not confirmed
-        st.button("Run Analysis", type="primary", on_click=queue_submission, disabled=busy or blocked)
-        st.caption("Clicking Run Analysis is the only action that starts research.")
-    st.caption(f"STOCK RESEARCH WORKSPACE  /  {mode.upper()} MODE")
-    st.title("StockMind")
-    st.markdown("### AI-Powered Stock Research Agent")
-    st.write("Explore price action, financials and risks through a LangGraph workflow. Every report is assembled from tool observations, with missing evidence disclosed.")
-    st.divider()
+        with action_col:
+            st.button("Run Research", type="primary", on_click=queue_submission, disabled=busy or blocked, use_container_width=True)
+    render_settings(mode, config)
     pending = st.session_state.pop("pending", None)
     if pending:
         submission_id, request, confirmed = pending
-        with st.spinner("Running research through the Agent…"):
+        with st.spinner("Research in progress — executing the existing Agent workflow…"):
             adapter.execute_once(st.session_state, submission_id, request,
                                  confirmed=confirmed, runner=adapter.run_analysis)
         st.rerun()
@@ -181,14 +260,10 @@ def main():
     if result:
         render_result(result)
     elif busy:
-        st.info("Analysis in progress. No additional request has been started.")
+        st.info("Research in progress. No additional request has been started.")
     else:
-        with st.container(border=True):
-            st.subheader("Your research starts here")
-            st.write("Run an analysis to view the research report.")
-            st.caption("Choose a symbol and mode in Research Settings. Demo works without an API key.")
-    st.divider()
-    st.caption("For research and educational purposes only. Not financial advice.")
+        html(c.empty_state())
+    html('<footer class="sm-footer">StockMind / Research Terminal · For research and educational purposes only. Not financial advice.</footer>')
 
 
 if __name__ == "__main__":

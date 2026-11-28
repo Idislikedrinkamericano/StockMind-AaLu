@@ -63,6 +63,7 @@ class AnalysisResult:
     quote: dict[str, Any] = field(default_factory=dict)
     sources: list[dict[str, Any]] = field(default_factory=list)
     tool_calls: list[str] = field(default_factory=list)  # actual trace attempts, not requests
+    technical: dict[str, Any] = field(default_factory=dict)  # presentation-only observed values/provenance
 
 
 def validate_symbol(value: str) -> str:
@@ -134,7 +135,7 @@ def _sanitize(value: Any, errors: list[str] = ()) -> Any:
 
 
 def _observed_payloads(state: dict, symbol: str) -> list[tuple[str, dict]]:
-    """Read provenance only, with the same first-observation selection as the report."""
+    """Read existing payloads with the same first-observation selection as the report."""
     selected = {}
     for obs in state.get("observations", []):
         try:
@@ -197,11 +198,15 @@ def map_state(request: ResearchRequest, state: dict, events: list) -> AnalysisRe
     result.tool_calls = [event.tool_name for event in events if event.event_type == "tool_call"]
     for tool, payload in payloads:
         provenance = {key: payload.get(key) for key in (
-            "source", "timestamp", "as_of", "data_period", "period", "period_end", "note")}
+            "source", "timestamp", "as_of", "data_period", "period", "period_end", "note", "inputs")}
         result.sources.append(_sanitize({"tool": tool, **provenance}, errors))
         if tool == "get_stock_price":
             result.quote = _sanitize({key: payload.get(key) for key in (
                 "currency", "source", "timestamp", "as_of", "data_period", "note")}, errors)
+        metric_names = {"calculate_ma": "moving_average", "calculate_macd": "macd", "calculate_drawdown": "drawdown"}
+        if tool in metric_names and payload.get("metric") == metric_names[tool] and payload.get("source"):
+            result.technical[tool] = _sanitize({key: payload.get(key) for key in (
+                "value", "inputs", "source", "timestamp", "note")}, errors)
     return result
 
 

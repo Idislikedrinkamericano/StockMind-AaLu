@@ -5,6 +5,148 @@
 This page keeps contributor-oriented implementation details out of the project
 home page.
 
+## Research Terminal UI (P4-B1)
+
+### Scope and design system
+
+P4-B1 changes presentation, not research behavior. The committed starting point
+was `main` / `6ceeda9` (P4-A, 443 tests). Interrupted work was recovered from
+`/tmp/stockmind-p4b1-work`; the actual Downloads repository was clean. The
+recovered copy already included the redesigned page and 119 passing UI tests,
+not just theme helpers. It was reused and synchronized before final validation.
+No core Agent, Provider, formula, report schema, evaluation rule, CLI or Gradio
+behavior was changed. The P3-D acceptance record remains unchanged.
+
+The UI is branded **StockMind / AI Equity Research Terminal**, with the description
+“Evidence-grounded stock research powered by LangGraph.” Local CSS uses background
+`#0B1019`, sidebar `#0F1724`, cards `#131C2B`, elevated surface `#182334`, border
+`#263244`, primary text `#F1F5F9`, secondary text `#94A3B8` and accent `#38D6B4`.
+Positive/negative historical returns use `#2DD4A4` / `#F87171`; warnings and Real-mode
+information use `#F0B65A` / `#60A5FA`. Labels and signed returns also convey meaning;
+RSI, valuation multiples and risk metrics are neutral, without inferred ratings.
+Muted `#64748B` is a token, not the color of essential body text.
+
+Streamlit's sans-serif font is inherited without an external font CDN. Financial
+values use tabular numerals. Spacing tokens are 4/8/12/16/24/32 px; bordered surfaces
+have 6 px corners, without glow, gradients or decorative charts. Custom metric and
+capability grids use auto-fit/minmax, wrap long text and have a narrow-window
+media rule. Native controls/columns/tabs retain Streamlit behavior; exact mobile
+layout and contrast still require browser review. CSS uses owned `sm-*` classes,
+keyed containers and only shallow Streamlit shell hooks, not deep DOM selectors.
+
+### Layout, components and boundaries
+
+- `streamlit_app.py`: compact header and inline Research Controls (symbol, mode,
+  applicable Provider, Run Research), with blocking messages and per-run cost
+  consent adjacent to the action. The collapsed sidebar contains Advanced Settings
+  and Coverage & data policy. Technical instructions are retained in expanders.
+- Initial state: explicit “Awaiting research”, guidance and three capability
+  descriptions; no fake prices, historical activity, progress or charts.
+- Results: research overview, actual status/sources/generation time, then six
+  headline cards: available price, historical return, RSI, P/E, volatility and
+  maximum drawdown. Six workspace tabs separate Overview, Market, Technical,
+  Financials & Valuation, Risk, and Sources & Evidence. Bull/bear cases and
+  uncertainties come from the existing report, not new UI interpretations.
+- Market/technical/source tables and financial cards replace primary-view prose
+  walls. Existing narratives, assumptions, input provenance and raw timestamps
+  remain in detail expanders. Full Markdown and structured JSON have separate
+  expanders; the shared Markdown renderer and old Gradio entry remain unchanged.
+- `components.py` returns presentation-only HTML. `formatting.py` contains pure
+  display functions. `theme.py` loads local `styles.css`; setuptools includes the
+  stylesheet in `app.ui` package data. No dependency versions were changed.
+
+The Adapter changes are limited to copying sourced, matching MA/MACD/drawdown
+observations into a presentation field and retaining their existing inputs in
+provenance. The existing first-matching-observation and ticker checks remain;
+metric names and source presence are checked for these supplemental values.
+No values are recalculated. Agent invocation, configuration checks, evidence
+checks, terminal-status classification, retries, deadline, cancellation and
+Session State submission guards are unchanged. Every input/mode/provider edit
+clears the previous report and consent. Real still requires both valid
+configuration and a fresh explicit fee confirmation; Demo never selects real
+services. Running views show a spinner, not made-up percentages or tool progress.
+
+### Formatting and data safety
+
+Numbers retain zero and reject None, booleans, numeric strings and non-finite
+values as `N/A`. Prices use their observed currency only. K/M/B/T abbreviations
+scale existing financial values for display; the report/JSON retain precision.
+Statement currency is not provided by the current report contract and is labelled
+`N/A`, never copied from quote currency. Multiples use `x`, percentages scale the
+existing fraction, and unavailable DCF stays `N/A`. Periods remain unknown/mixed
+where the underlying metadata says so.
+
+Timezone-aware instants display explicit UTC; naive timestamps are labelled
+“timezone unknown”; date-only market dates remain dates. Generated, retrieved,
+market as-of and financial-period fields stay distinct. No date is filled from a
+request or report timestamp. MA/MACD/current drawdown values are read from existing
+observations; risk scores, buy/sell calls and price-series pipelines are not added.
+
+All dynamic content in custom HTML, including captions, table cells, news, symbols
+and report prose, passes through `html.escape(..., quote=True)`. CSS classes selected
+from data are allowlisted. No JavaScript or CDN is injected. Full Markdown uses
+Streamlit's default HTML-disabled rendering of the existing sanitized report.
+P4-A secret/error redaction, explicit rate-limit guidance and safe partial reports
+remain. Source names/periods come from collected observations, not installed
+packages. Existing actual tool attempts are available in a detail expander;
+this is not P4-B3 live tracing.
+
+### Validation, interruption recovery and remaining review
+
+Validation date: 2026-11-27; existing Python 3.12.8 / Streamlit 1.67.0 / pytest 9.2.0.
+No packages were installed/upgraded and no financial API or LLM requests were sent.
+
+- Added **61 tests**: 55 format/component/provenance cases plus 6 AppTest cases.
+  All original 64 UI/Adapter behavioral constraints remain. Locators now read
+  semantic metric cards instead of `st.metric`; six tabs replace five.
+- Recovered-copy tests: **119 passed** (3.09 s). After additional page checks,
+  UI tests were **125 passed** (4.07 s). One intermediate page run was
+  **16 passed / 1 failed** because the new test used `Expander.expanded`; it was
+  corrected to inspect `Expander.proto.expanded`, preserving the folded-state check.
+- Actual repository: `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_ui_presentation.py tests/test_streamlit_ui.py tests/test_ui_adapter.py tests/test_finalize.py tests/test_report_schema.py -v -p no:cacheprovider`:
+  **140 passed, 0 failed, 0 skipped** (3.94 s).
+- First full run: **501 passed, 3 failed, 0 skipped** (24.49 s). Failures in
+  `test_benchmark.py`: `test_combined_runner_keeps_original_suite_results_and_raw_evidence`,
+  `test_denominators_and_unsupported_are_preserved`, and
+  `test_repeatability_uses_independent_runs_and_stable_fields`. Their shared result
+  contained 10 pass / 1 fail / 1 unsupported, safe termination 9/10 and recovery 6/8;
+  the repeat within the same test session returned the expected 11/0/1 and 7/8.
+  The initial summary did not identify the failing reliability case. Root cause
+  remains undetermined; neither a UI regression nor a historical-only cause has
+  been established. No timeout budgets, fixtures or assertions were relaxed.
+- Bounded follow-up: those three tests ran once on the working tree (**3 passed**,
+  1.18 s) and once on a separate untouched `6ceeda9` snapshot (**3 passed**, 1.15 s).
+  The local server was stopped before these checks. One final complete rerun of
+  `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider`:
+  **504 passed, 0 failed, 0 skipped** (22.60 s). The earlier failure is not erased
+  or described as permanently fixed.
+- `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4b1-benchmark`:
+  `completed_with_unsupported`; P2-A completed/grounded 12/12, macro P/R/F1 1.0;
+  P2-B 11 pass / 0 fail / 1 unsupported, safe termination 10/10, recovery 7/8,
+  safety violations 0. JSON/Markdown remain outside the repository.
+- `PYTHONPYCACHEPREFIX=/tmp/stockmind-p4b1-pycache .venv/bin/python -m compileall -q app tests web`:
+  exit 0. `git diff --check` passed; caches are redirected for sandbox permissions.
+- Actual localhost launch used `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m streamlit run app/ui/streamlit_app.py --server.port 8507`.
+  Health body `ok`, health/index HTTP 200; runtime config readback is dark with the
+  intended colors. Service was stopped after checking. Default launch uses 8501.
+
+AppTest covered the empty/Demo result/Real-without-key screens, not browser pixels.
+No browser execution interface was available: no rendered-page screenshots or
+manual visual acceptance are claimed. P4-B1 implementation is ready for manual
+Review, with the intermittent Benchmark outcome explicitly unresolved. Follow-up
+work is limited to proposed P4-B2 charts, P4-B3 trace/evidence navigation and P4-C
+hardening, none implemented here. P3-E and live A-share history acceptance remain
+pending; there is no production deployment.
+
+Manual review: start the documented UI, inspect a dark compact header and empty
+workspace, run AAPL Demo, check six headline cards and readable financials, review
+missing DCF/currency/periods, expand Markdown/JSON, resize to a narrow window,
+change to MSFT and confirm old output clears. Select Real without a key and verify
+it stays blocked even after fee consent. Test invalid input; rerun/expand sections
+without another research request. Do not submit paid requests during this review.
+The P4-A section below records the underlying MVP behavior before this visual
+redesign; its execution/security boundaries continue to apply.
+
 ## Streamlit Web UI (P4-A)
 
 ### Boundary and execution

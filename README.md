@@ -20,13 +20,15 @@ Finalize uses the deterministic assembler directly, with no additional LLM call.
 Research-stage LLM reasoning and tool selection remain active; LLM prose or
 schema-valid JSON is not evidence on its own.
 
-Current stage: **P4-A Web UI MVP**, with offline validation. [P3-D](docs/validation/p3-d-real-provider-acceptance.md)
+Current stage: **P4-B1 Research Terminal UI**, implemented and offline-tested;
+manual visual review is pending. [P3-D](docs/validation/p3-d-real-provider-acceptance.md)
 is partially accepted; real LLM Agent E2E (P3-E) has not been accepted.
 
 ## Features
 
-- Streamlit research workspace with explicit offline Demo / confirmed Real modes,
-  evidence-based reports, source metadata and partial/failure states.
+- Streamlit **AI Equity Research Terminal**: a dark workspace with compact research
+  controls, six headline metrics, readable financial amounts and sourced report sections.
+  Offline Demo / confirmed Real modes and partial/failure states remain explicit.
 - ReAct-style workflow with bounded iterations, tool retries, and LLM, tool,
   and whole-run timeouts; duplicate requests within a run are skipped.
 - Unrecovered LLM exceptions retain an `error` status while returning a safe
@@ -183,7 +185,7 @@ Requires the `sqlite` extra. Runs two fresh Scripted Demo sequences with explici
 Mock tools and a shared SQLite thread. It preserves checkpoint messages; it does
 not demonstrate autonomous follow-up reasoning or interrupted-run resume.
 
-### Streamlit Web UI
+### Research Terminal (Streamlit)
 
 From the repository root, with the virtual environment activated:
 
@@ -194,7 +196,7 @@ python -m streamlit run app/ui/streamlit_app.py
 
 Open `http://127.0.0.1:8501`. The initial page contains no analysis. Enter a supported
 US symbol or six-digit Shanghai/Shenzhen code (leading zeros are preserved),
-then click **Run Analysis**. Default **Demo Mode** runs the existing fixed scripted
+then click **Run Research**. Default **Demo Mode** runs the existing fixed scripted
 model, Mock Provider and complete LangGraph workflow with no keys or real requests.
 Synthetic data is generated for the supplied symbol, never relabelled from another
 stock; it uses USD even for A-share codes and is not market-specific. Missing DCF
@@ -205,16 +207,21 @@ remains unavailable, so a Demo can correctly show **Partially completed**.
 matching `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` in the server environment or local
 `.env` (read without overriding environment variables). Optional endpoints use
 `OPENAI_BASE_URL` / `OPENAI_API_BASE` or `ANTHROPIC_BASE_URL`. Restart after changes.
-Select yfinance or AkShare in the sidebar; A-share codes require AkShare. Review
-the displayed limits and confirm potential charges **for each run**, then click
+Select yfinance or AkShare in Research Controls; A-share codes require AkShare.
+Review model and limits in **Advanced Settings** in the collapsible sidebar,
+then confirm potential charges **for each run** and click
 the button. Missing configuration blocks execution; there is no Mock fallback.
 
-The page shows summary, market/technical/financial data, risks, provenance and the
-full existing report. Retrieval time is separate from market `as_of`; missing
-values stay unavailable. Results are session-local; edits clear the previous
+The workspace has Overview, Market, Technical, Financials & Valuation, Risk and
+Sources & Evidence tabs. Cards show observed price, historical return, RSI, P/E,
+volatility and drawdown; financial amounts use K/M/B/T, without guessing their
+currency. Full Markdown and JSON are separate expanders. Retrieval time is separate
+from market `as_of`; known instants display UTC and missing values stay `N/A`. Results are session-local; edits clear the previous
 report, and ordinary reruns do not resubmit. Rate limits, timeouts and partial data
 remain visible. No live LLM UI acceptance, deployment or production multi-user
-support is claimed. See [UI architecture and checks](docs/engineering-notes.md#streamlit-web-ui-p4-a).
+support is claimed. No charts or live Agent trace were added. Visual review is pending; automated page
+tests are not browser acceptance. See [terminal design and validation](docs/engineering-notes.md#research-terminal-ui-p4-b1),
+including the unresolved intermittent Benchmark result observed during regression.
 
 ### Legacy Scripted Web Demo (Gradio)
 

@@ -4,6 +4,114 @@
 
 本页保留面向贡献者的实现细节，避免项目主页变成开发记录。
 
+## Research Terminal UI（P4-B1）
+
+### 范围与 Design System
+
+P4-B1 修改展示，不修改研究行为。起点为 `main` / `6ceeda9`（P4-A，443 项测试）。
+从 `/tmp/stockmind-p4b1-work` 恢复中断工作时，实际 Downloads 仓库干净；临时副本已有
+重做的页面及 119 项通过的 UI 测试，不仅是主题辅助模块。复用这些工作并在最终验证前
+同步到实际仓库。核心 Agent、Provider、公式、报告 Schema、评估规则、CLI 和 Gradio
+行为未改动；P3-D 原验收记录不变。
+
+品牌为 **StockMind / AI Equity Research Terminal**，辅助描述为
+“Evidence-grounded stock research powered by LangGraph.”。本地 CSS 使用背景
+`#0B1019`、侧栏 `#0F1724`、卡片 `#131C2B`、高层表面 `#182334`、边框 `#263244`、
+正文 `#F1F5F9`、辅助文字 `#94A3B8`、品牌色 `#38D6B4`。历史收益正负使用
+`#2DD4A4` / `#F87171`，警告与 Real 信息使用 `#F0B65A` / `#60A5FA`。同时保留文本
+标签和收益正负号，不仅靠颜色传递意义；RSI、估值倍数、风险指标保持中性，不推导评级。
+Muted `#64748B` 是 token，不用于必要正文。
+
+继承 Streamlit sans-serif 字体，不依赖外部字体 CDN；金融数字使用等宽数字特性。
+间距统一为 4/8/12/16/24/32 px，卡片边框与 6 px 圆角，不使用发光、渐变或装饰性图表。
+自定义指标和能力介绍网格使用 auto-fit/minmax、长文本折行及窄窗媒体规则。原生控件、
+列与 Tabs 仍受 Streamlit 布局约束，实际移动窗口和对比度需浏览器 Review。CSS 以
+自有 `sm-*` 类及 keyed container 为主，仅少量浅层 Streamlit 外壳选择器，无深层 DOM 依赖。
+
+### 布局、组件与边界
+
+- `streamlit_app.py`：紧凑 Header，主区域 Research Controls（股票、模式、适用的
+  Provider、Run Research）。阻塞错误和逐次费用同意放在操作附近；折叠侧栏包含
+  Advanced Settings 和 Coverage & data policy。技术说明移入展开区，没有删除。
+- 首页：明确 Awaiting research、操作指引及三块能力说明，不填充假价格、历史活动、
+  进度或图表。
+- 结果：Research Overview 展示实际状态/来源/生成时间，随后为价格、历史收益、RSI、
+  P/E、波动率、最大回撤六项卡片。六个工作区分别为 Overview、Market、Technical、
+  Financials & Valuation、Risk、Sources & Evidence。Bull/Bear 和不确定性沿用已有报告，
+  不新增 UI 投资解读。
+- 市场/技术/来源表格及财务卡片代替主视图长篇文字；原叙述、假设、provenance 和原始
+  时间戳保留于详情。完整 Markdown 与 JSON 分为独立展开区，共享渲染器与旧 Gradio
+  入口不变。
+- `components.py` 仅返回展示 HTML；`formatting.py` 是纯格式化函数；`theme.py` 加载
+  本地 `styles.css`，setuptools 的 `app.ui` 包数据包含 CSS，没有变更依赖版本。
+
+Adapter 仅增加展示需求：复制匹配且有来源的 MA/MACD/drawdown 观测及其原 inputs。
+保留首个匹配观测和 ticker 检查，额外验证对应 metric 名称及来源存在，不重新计算。
+Agent 调用、配置/证据校验、终止状态分类、重试、deadline、取消及会话提交保护不变。
+股票/模式/Provider 变更清空旧报告和同意状态。Real 仍同时要求有效配置与本次费用确认，
+Demo 不会选择真实服务。运行中仅显示 spinner，没有虚构百分比或工具完成进度。
+
+### 格式化与数据安全
+
+数值保留零值，None、布尔值、数字字符串和非有限值显示 `N/A`。价格只使用实际观测币种。
+K/M/B/T 仅缩放展示，报告/JSON 保留原精度；当前报告契约未提供财报币种，因此标为
+`N/A`，不继承报价币种。倍数使用 `x`，百分比格式化已有小数比例，缺失 DCF 保持 `N/A`。
+期间未知或 mixed 时不伪装为已确认。
+
+带时区的时间统一显示 UTC；无时区时间明确 timezone unknown；行情日期只显示日期。
+报告生成、数据获取、行情 as-of 与财务期间保持区分，不使用请求或生成时间填充行情日期。
+MA/MACD/当前回撤读取已有观测，不增加风险评分、交易信号或历史序列管道。
+
+自定义 HTML 中所有动态文本（包括 caption、单元格、新闻、代码及报告正文）统一经过
+`html.escape(..., quote=True)`；动态 CSS 类使用白名单。不注入 JavaScript 或 CDN。
+完整 Markdown 沿用已清理报告，并使用默认禁用 HTML 的 Streamlit 渲染。保留 P4-A
+密钥/异常清理、限流提示和安全部分报告。来源/期间来自实际观测，不由安装包推测。
+已有真实工具尝试列表放入详情展开区，不是 P4-B3 实时 Trace。
+
+### 验证、断点恢复及剩余 Review
+
+日期 2026-11-27，复用 Python 3.12.8 / Streamlit 1.67.0 / pytest 9.2.0。
+没有安装/升级依赖，没有发起真实金融或 LLM 请求。
+
+- 新增 **61 项**：55 项格式化/组件/来源映射测试及 6 项 AppTest。原有 64 项 UI/Adapter
+  行为约束保留；定位改为语义化指标卡片，Tabs 从五个变为六个。
+- 恢复副本 **119 passed**（3.09 秒）；补充页面检查后 UI **125 passed**（4.07 秒）。
+  中间一次页面测试为 **16 passed / 1 failed**，新增测试误用了 `Expander.expanded`，
+  改为读取 `Expander.proto.expanded`，保留默认折叠检查。
+- 实际仓库执行 `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_ui_presentation.py tests/test_streamlit_ui.py tests/test_ui_adapter.py tests/test_finalize.py tests/test_report_schema.py -v -p no:cacheprovider`：
+  **140 passed、0 failed、0 skipped**（3.94 秒）。
+- 首轮完整测试 **501 passed、3 failed、0 skipped**（24.49 秒）。失败位于
+  `test_benchmark.py` 的 `test_combined_runner_keeps_original_suite_results_and_raw_evidence`、
+  `test_denominators_and_unsupported_are_preserved` 和
+  `test_repeatability_uses_independent_runs_and_stable_fields`。共享结果为可靠性
+  10 pass / 1 fail / 1 unsupported，安全终止 9/10、恢复 6/8；同次测试中的重复运行
+  返回预期 11/0/1 和 7/8。首轮摘要未打印具体失败案例，根因尚未确定；既未确认 UI
+  回归，也不能直接认定只是历史问题。未放宽 timeout、fixture 或断言。
+- 有限复核：上述三个测试在工作区执行一次，**3 passed**（1.18 秒）；在独立未修改
+  `6ceeda9` 快照执行一次，**3 passed**（1.15 秒），复核前已关闭本地服务。再执行一次
+  `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider`，得到
+  **504 passed、0 failed、0 skipped**（22.60 秒）。保留先前失败，不宣称永久解决。
+- `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4b1-benchmark`：
+  `completed_with_unsupported`；P2-A 完成/grounding 12/12，macro P/R/F1 1.0；P2-B
+  11 pass / 0 fail / 1 unsupported，安全终止 10/10、恢复 7/8、安全违规 0。
+  JSON/Markdown 在仓库外。
+- `PYTHONPYCACHEPREFIX=/tmp/stockmind-p4b1-pycache .venv/bin/python -m compileall -q app tests web`：
+  退出 0；`git diff --check` 通过。仅因沙箱权限将缓存重定向。
+- 实际本地启动：`PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m streamlit run app/ui/streamlit_app.py --server.port 8507`。
+  健康响应 `ok`，健康/首页 HTTP 200；运行时配置读取为 dark 及指定色值。
+  检查后已停止服务，文档默认端口仍为 8501。
+
+AppTest 验证空页面、Demo 结果和无 Key Real 页面，不验证浏览器像素。当前没有可用的
+浏览器执行接口，没有渲染页面截图或人工视觉验收结论。P4-B1 实现等待人工 Review，
+Benchmark 间歇结果仍需后续定位。P4-B2 图表、P4-B3 Trace/证据导航、P4-C 加固仅为
+后续计划，本轮未实现。P3-E 与 A 股历史真实验收仍待完成，没有生产部署。
+
+人工验收：按 README 启动，检查深色紧凑 Header 和空状态，运行 AAPL Demo，查看六项
+指标与财务数字、缺失 DCF/币种/期间；展开 Markdown/JSON；缩窄窗口；改 MSFT 应清空
+旧输出；无 Key 切换 Real 并勾选费用同意仍须阻断；测试无效输入；rerun/展开区不得
+重新发起研究。本轮 Review 不发送付费请求。下方 P4-A 章节记录重做前的 MVP，其执行
+与安全边界继续适用。
+
 ## Streamlit Web UI（P4-A）
 
 ### 边界与执行
