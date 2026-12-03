@@ -20,8 +20,8 @@ Finalize uses the deterministic assembler directly, with no additional LLM call.
 Research-stage LLM reasoning and tool selection remain active; LLM prose or
 schema-valid JSON is not evidence on its own.
 
-Current stage: **P4-B1 Research Terminal UI**, implemented and offline-tested;
-manual visual review is pending. [P3-D](docs/validation/p3-d-real-provider-acceptance.md)
+Current stage: **P4-B2 Financial Visualization**, implemented and offline-tested;
+interactive chart visual review is pending. [P3-D](docs/validation/p3-d-real-provider-acceptance.md)
 is partially accepted; real LLM Agent E2E (P3-E) has not been accepted.
 
 ## Features
@@ -29,6 +29,8 @@ is partially accepted; real LLM Agent E2E (P3-E) has not been accepted.
 - Streamlit **AI Equity Research Terminal**: a dark workspace with compact research
   controls, six headline metrics, readable financial amounts and sourced report sections.
   Offline Demo / confirmed Real modes and partial/failure states remain explicit.
+- Plotly charts from the current run’s validated history: candlesticks (or Close-only
+  fallback), volume, MA20, RSI, MACD, price returns and drawdown; no extra data requests.
 - ReAct-style workflow with bounded iterations, tool retries, and LLM, tool,
   and whole-run timeouts; duplicate requests within a run are skipped.
 - Unrecovered LLM exceptions retain an `error` status while returning a safe
@@ -71,7 +73,7 @@ LangGraph ReAct workflow ──► LLM reasoning / tool selection
 | `app/reporting` | Evidence-grounded report assembly and safe no-data output |
 | `app/schemas` | Pydantic contracts for reports and observations |
 | `app/observability` | Trace and cost-observation utilities |
-| `app/ui` | Optional Streamlit page and testable Agent adapter |
+| `app/ui` | Streamlit page, Agent adapter, validated chart data and Plotly figures |
 
 The LLM interprets available observations and requests tools. It does not own
 financial calculations, and a tool failure becomes unavailable data rather than
@@ -88,9 +90,9 @@ pip install -e ".[dev,sqlite,ui]"
 cp .env.example .env
 ```
 
-This installs the core package, test tools, SQLite checkpoints and Streamlit for
+This installs the core package, test tools, SQLite checkpoints, Streamlit and Plotly for
 the full offline test suite. For core-only use, run `pip install -e .`. Optional groups
-are `dev` (tests), `sqlite` (persistent checkpoints), `ui` (Streamlit), `web` (legacy Gradio), and
+are `dev` (tests), `sqlite` (persistent checkpoints), `ui` (Streamlit + Plotly), `web` (legacy Gradio), and
 `real-data` (financial providers), all declared in `pyproject.toml`.
 
 `mock` is the default data provider. It is deterministic and simulated, not
@@ -172,7 +174,7 @@ on the same Provider instance; Smoke outcomes retain the failure.
 
 **Recorded real-provider acceptance (P3-D):** AAPL price/history and 600519 price
 passed; 600519 history was blocked by Eastmoney rate limiting. Real LLM Agent
-E2E remains unverified. P4-A uses offline tests only and does not repeat or extend
+E2E remains unverified. P4 UI development uses offline tests only and does not repeat or extend
 those live acceptance claims. See the [unchanged acceptance record](docs/validation/p3-d-real-provider-acceptance.md).
 
 ### Async Checkpoint Demo
@@ -199,7 +201,7 @@ US symbol or six-digit Shanghai/Shenzhen code (leading zeros are preserved),
 then click **Run Research**. Default **Demo Mode** runs the existing fixed scripted
 model, Mock Provider and complete LangGraph workflow with no keys or real requests.
 Synthetic data is generated for the supplied symbol, never relabelled from another
-stock; it uses USD even for A-share codes and is not market-specific. Missing DCF
+stock. Mock quotes use USD even for A-share codes; the sample is not market-specific. Missing DCF
 remains unavailable, so a Demo can correctly show **Partially completed**.
 
 **Real Mode:** install `pip install -e ".[ui,real-data]"`. Configure
@@ -218,10 +220,36 @@ volatility and drawdown; financial amounts use K/M/B/T, without guessing their
 currency. Full Markdown and JSON are separate expanders. Retrieval time is separate
 from market `as_of`; known instants display UTC and missing values stay `N/A`. Results are session-local; edits clear the previous
 report, and ordinary reruns do not resubmit. Rate limits, timeouts and partial data
-remain visible. No live LLM UI acceptance, deployment or production multi-user
-support is claimed. No charts or live Agent trace were added. Visual review is pending; automated page
-tests are not browser acceptance. See [terminal design and validation](docs/engineering-notes.md#research-terminal-ui-p4-b1),
-including the unresolved intermittent Benchmark result observed during regression.
+remain visible.
+
+**Financial charts:** Market shows observed OHLC candles (Close lines when OHLC is
+incomplete), available volume and MA20; Technical shows Wilder RSI14, MACD 12/26/9
+and price return; Risk shows historical drawdown. All Available / 1M / 3M / 6M
+controls filter already-acquired observations, with actual dates and insufficient
+coverage disclosed. Indicators use the full acquired history before filtering;
+they can differ from report metrics requested over another window. Risk and
+Sources & Evidence show each metric’s requested window and observation reference,
+chart dates and data fingerprints. Scalar tools do not retain their input bars:
+matching numbers alone cannot confirm the same snapshot. Unknown input dates
+remain unavailable; positive drawdown magnitudes are distinct from the negative
+curve. No extra Agent, LLM or Provider calls occur when changing the display range.
+
+The `ui` extra includes `plotly>=6.9,<7` (6.9.0 tested). Demo charts use existing
+Mock observations, labelled **Synthetic data / Demo research / Not live market data**.
+Real charts require valid observations from that run and never substitute Demo data.
+Historical currency, adjustment and volume units stay **unknown** when not supplied;
+quote currency is not inherited. Financial/valuation history and rolling volatility
+are unavailable; single-period cards and missing DCF remain unchanged. Date-only
+history is supported, with a 2,000-bar limit and no resampling. Invalid or missing
+history produces an unavailable message, not a fabricated chart.
+
+No live LLM UI acceptance, live Agent trace, deployment or production multi-user
+support is claimed. User review confirmed the AAPL Demo candles, volume, MA20,
+drawdown, dark theme, Mock labels and missing-key Real block. The new metric-basis
+disclosures and remaining browser interactions still need manual review. See
+[the consistency audit](docs/engineering-notes.md#chart--report-consistency-audit-p4-b21)
+and [chart architecture](docs/engineering-notes.md#financial-visualization-p4-b2),
+including unresolved intermittent Benchmark timeouts.
 
 ### Legacy Scripted Web Demo (Gradio)
 
@@ -265,7 +293,7 @@ use `--suite reliability`, with optional `--output results.json`. See
 - pandas, NumPy, and matplotlib
 - OpenAI or Anthropic integrations (optional)
 - yfinance or AkShare data providers (optional)
-- Streamlit (optional UI); Gradio (legacy demo)
+- Streamlit + Plotly (optional UI); Gradio (legacy demo)
 - pytest
 
 ## Current Limitations

@@ -17,13 +17,15 @@ StockMind 通过显式的 LangGraph 工作流实现 Agent 循环，而不是将�
 不再额外调用 LLM；研究阶段仍由 LLM 推理和选择工具。LLM 生成的文本或仅通过 schema
 校验的 JSON 本身不被视为证据。
 
-当前阶段为 **P4-B1 Research Terminal UI**，实现与离线测试已完成，人工视觉 Review 待进行。[P3-D](docs/validation/p3-d-real-provider-acceptance.md)
+当前阶段为 **P4-B2 Financial Visualization**，实现与离线测试已完成，交互图表人工视觉 Review 待进行。[P3-D](docs/validation/p3-d-real-provider-acceptance.md)
 仅部分验收通过；P3-E 真实 LLM Agent E2E 尚未验收。
 
 ## 功能
 
 - Streamlit **AI Equity Research Terminal**：深色工作区、紧凑研究控件、六项核心指标、
   易读财务数字及有来源的报告分区；离线 Demo / 逐次确认的 Real 模式及部分/失败状态保持明确。
+- 基于当前运行有效历史的 Plotly 图表：K 线（或 Close 曲线降级）、成交量、MA20、RSI、
+  MACD、价格收益及回撤，不额外请求数据。
 - 带迭代上限、工具重试、LLM/工具/整次运行超时控制的 ReAct 风格工作流；跳过同次运行的重复请求。
 - 未恢复的 LLM 异常保留 `error` 状态，同时返回安全的部分或 no-data 报告；已处理的数据
   缺失不会自动使运行失败。
@@ -64,7 +66,7 @@ LangGraph ReAct 工作流 ──► LLM 推理 / 工具选择
 | `app/reporting` | 基于证据的报告组装与安全的无数据输出 |
 | `app/schemas` | 报告与观测结果的 Pydantic 契约 |
 | `app/observability` | 追踪与成本观测工具 |
-| `app/ui` | 可选 Streamlit 页面及可测试的 Agent 适配层 |
+| `app/ui` | Streamlit 页面、Agent 适配层、已验证图表数据及 Plotly Figure |
 
 LLM 负责解读可用观测结果和请求工具，不负责金融计算。工具失败会表示为数据不可用，
 不会被替换成虚构的数值。
@@ -80,9 +82,9 @@ pip install -e ".[dev,sqlite,ui]"
 cp .env.example .env
 ```
 
-该命令安装核心包、测试工具和完整离线测试套件所需的 SQLite checkpoint 与 Streamlit。仅使用核心
+该命令安装核心包、测试工具和完整离线测试套件所需的 SQLite checkpoint、Streamlit 与 Plotly。仅使用核心
 功能可执行 `pip install -e .`。可选组为 `dev`（测试）、`sqlite`（持久化 checkpoint）、
-`ui`（Streamlit）、`web`（旧版 Gradio）和 `real-data`（金融数据源），均在 `pyproject.toml` 中声明。
+`ui`（Streamlit + Plotly）、`web`（旧版 Gradio）和 `real-data`（金融数据源），均在 `pyproject.toml` 中声明。
 
 默认数据源是 `mock`。它是确定性的模拟数据，并非实时行情。如需启用可选的真实数据源，
 安装其依赖并在本地 `.env` 中设置数据源：
@@ -156,7 +158,7 @@ A 股财务数据仍不可用。AkShare 1.20.65 使用 `stock_us_hist_sina` /
 识别限流后停止自动重试，同一 Provider 实例也不再请求该来源；Smoke 保留失败结果。
 
 **已记录的真实 Provider 验收（P3-D）：**AAPL 价格/历史行情与 600519 价格通过，
-600519 历史行情被东方财富限流阻塞。真实 LLM Agent E2E 仍未验证。P4-A 仅运行离线测试，
+600519 历史行情被东方财富限流阻塞。真实 LLM Agent E2E 仍未验证。P4 UI 开发仅运行离线测试，
 不重复或扩大这些真实验收结论。参见[未修改的验收记录](docs/validation/p3-d-real-provider-acceptance.md)。
 
 ### 异步 Checkpoint 演示
@@ -180,8 +182,8 @@ python -m streamlit run app/ui/streamlit_app.py
 打开 `http://127.0.0.1:8501`。首次加载没有分析结果。输入受支持的美股代码或沪深六位
 代码（保留前导零），点击 **Run Research**。默认 **Demo Mode** 使用现有固定脚本模型、
 Mock Provider 及完整 LangGraph 工作流，无需 Key，也不发送真实请求。合成数据按输入
-股票代码生成，不会重新标注其他股票的样例；包括 A 股代码在内均使用 USD，不代表对应
-市场的实际数据。缺失的 DCF 保持不可用，因此 Demo 可以正确显示 **Partially completed**。
+股票代码生成，不会重新标注其他股票的样例；Mock 报价包括 A 股代码在内均使用 USD，
+样例不代表对应市场的实际数据。缺失的 DCF 保持不可用，因此 Demo 可以正确显示 **Partially completed**。
 
 **Real Mode：**先安装 `pip install -e ".[ui,real-data]"`。在服务端环境或本地 `.env`
 配置 `STOCKMIND_LLM_PROVIDER`（`openai` / `anthropic`）、`STOCKMIND_LLM_MODEL`
@@ -194,10 +196,27 @@ Mock Provider 及完整 LangGraph 工作流，无需 Key，也不发送真实请
 卡片展示已有价格、历史收益、RSI、P/E、波动率和回撤；财务数值使用 K/M/B/T，不推测币种。
 完整 Markdown 和 JSON 放在独立展开区。数据获取时间与行情 `as_of` 分开显示，已知时区的
 时刻统一显示 UTC，缺失值保持 `N/A`。结果仅保留在当前会话；修改输入清除旧报告，普通 rerun 不会
-再次提交。限流、超时、部分数据均明确披露。本阶段不宣称真实 LLM 网页验收、部署或生产级
-多用户能力。本轮没有新增图表或实时 Agent Trace。视觉 Review 待完成，自动化页面测试不等于浏览器验收。
-详见 [终端设计与验证](docs/engineering-notes.zh-CN.md#research-terminal-uip4-b1)，其中保留了
-回归时出现且根因未定位的 Benchmark 间歇结果。
+再次提交。限流、超时、部分数据均明确披露。
+
+**金融图表：**Market 展示观测 OHLC K 线（OHLC 不完整则显示 Close 曲线）、可用成交量和
+MA20；Technical 展示 Wilder RSI14、MACD 12/26/9 及价格收益；Risk 展示历史回撤。
+All Available / 1M / 3M / 6M 控件仅裁剪已经取得的观测，显示实际日期并披露覆盖不足。
+指标先在完整已取得历史上计算，再裁剪展示；可能与采用不同窗口的报告指标不同。
+Risk 和 Sources & Evidence 展示各指标请求窗口、观测引用，以及图表日期与数据指纹。
+标量工具未保留输入 bars，数值相同不代表已确认同一快照；未知输入日期保持 unavailable。
+正回撤幅度与负回撤曲线明确区分。切换范围不会额外调用 Agent、LLM 或 Provider。
+
+`ui` 依赖包含 `plotly>=6.9,<7`（已测试 6.9.0）。Demo 图表复用现有 Mock 观测，明确标注
+**Synthetic data / Demo research / Not live market data**。Real 图表必须来自本次真实运行的
+有效观测，不以 Demo 替代。历史货币、复权和成交量单位未提供时保持 **unknown**，不继承
+报价币种。财务/估值历史及滚动波动率不可用；单期卡片和缺失 DCF 的处理保持不变。
+支持日期型历史，最多 2,000 条，不重采样。历史缺失或无效时显示不可用，不补造图表。
+
+本阶段不宣称真实 LLM 网页验收、实时 Agent Trace、部署或生产级多用户能力。
+用户已人工确认 AAPL Demo 的 K 线、成交量、MA20、回撤、深色主题、Mock 标识和无 Key
+Real 阻断；新增口径说明及其余浏览器交互仍待人工 Review。详见
+[一致性审计](docs/engineering-notes.zh-CN.md#图表与报告一致性审计p4-b21) 及
+[图表架构](docs/engineering-notes.zh-CN.md#金融可视化p4-b2)，保留尚未解决的 Benchmark 间歇超时记录。
 
 ### 旧版脚本化 Web 演示（Gradio）
 
@@ -237,7 +256,7 @@ P/R/F1 **1.0**；可靠性 **11 pass / 0 fail / 1 unsupported**，安全终止 *
 - pandas、NumPy 与 matplotlib
 - OpenAI 或 Anthropic 集成（可选）
 - yfinance 或 AkShare 数据源（可选）
-- Streamlit（可选 UI）；Gradio（旧版演示）
+- Streamlit + Plotly（可选 UI）；Gradio（旧版演示）
 - pytest
 
 ## 当前限制

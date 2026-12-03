@@ -4,6 +4,302 @@
 
 本页保留面向贡献者的实现细节，避免项目主页变成开发记录。
 
+## 图表与报告一致性审计（P4-B2.1）
+
+2026-11-30：原有 15 个 P4-B2 未提交文件与上次同步清单 SHA-256 全部一致，完整保留。
+本轮仅修改 UI 来源/口径展示、测试及文档。Agent、Provider、金融公式、报告 Schema/
+assembler、Evaluation 评分、超时预算和依赖均未改变。
+
+### 发现与证据
+
+用户报告已人工确认 AAPL Demo 的 K 线、成交量、MA20、回撤、深色主题、Mock 标识和
+无 Key Real 阻断。截图中报告最大回撤 29.93%，曲线目测约 −26.5%；没有将目测值视为
+精确数据或直接判为计算 Bug。通过**原有离线 Demo Agent 流程**及仅在审计中使用的
+输入记录器，禁止 socket 连接，实际测得报告 **29.9275%**，曲线最低点
+**−26.4423350196%**。State 为 finished，UI 为 partial，因为 DCF 等缺失字段仍不可用；
+运行 errors 为空。
+
+根因是**窗口不同，加上 UI 口径说明不够明确**，不是公式错误。风险工具请求
+**1y / 365 个日历日 bars**；图表使用显式历史工具取得的 **6mo / 180 条观测**。
+1y 最大回撤段为 2026-01-08 Close 160.02 → 2026-03-18 Close 112.13，位于图表已取得
+范围之前；6mo 最大回撤段为 2026-06-16 Close 175.93 → 2026-09-11 Close 129.41。
+两者均基于 Close 与历史运行峰值；工具输出正幅度并保留六位小数，图表为负的未舍入比例。
+在**同一实际记录输入**上，两种算法在比例绝对误差 0.0000005 内一致。没有覆盖数值以强行一致。
+
+### 同次运行的全部历史请求
+
+六次请求均为 AAPL、Mock Provider、source=`mock`、频率 `1d`；历史货币、复权方式和
+成交量单位均 **unknown**。技术指标 observation 的 source 为 `computed from mock data`。
+下列引用为本次 State observations 的实际索引，不是虚构的 Provider ID。
+审计记录器捕获了内部工具输入；生产 State 仅保留显式历史工具的 bars，不保留标量工具
+内部取得的历史序列。
+
+| 工具 | Observation 索引 | 请求窗口 | 实际起止日期（含） | 条数 | 首个 / 最后 Close | 指纹 |
+| --- | --- | --- | --- | ---: | --- | --- |
+| get_historical_prices | 0 | 6mo | 2026-06-04 – 2026-11-30 | 180 | 163.11 / 138.61 | H6 |
+| calculate_ma | 10 | 3mo | 2026-09-02 – 2026-11-30 | 90 | 137.20 / 138.61 | H3 |
+| calculate_rsi | 11 | 6mo | 2026-06-04 – 2026-11-30 | 180 | 163.11 / 138.61 | H6 |
+| calculate_macd | 12 | 6mo | 2026-06-04 – 2026-11-30 | 180 | 163.11 / 138.61 | H6 |
+| calculate_volatility | 13 | 1y | 2025-12-01 – 2026-11-30 | 365 | 140.25 / 138.61 | H1 |
+| calculate_drawdown | 14 | 1y | 2025-12-01 – 2026-11-30 | 365 | 140.25 / 138.61 | H1 |
+
+规范化历史 SHA-256：date/open/high/low/close/volume、按日期排序的 bars、紧凑且键排序
+的 JSON，不含取数 timestamp：
+
+- H6：`c1f299e7a2777703eae2d0c2add8c6834db0bb847d9819bf2cf0ce59d1b789d3`
+- H3：`fada626f1225b1c74c8ca0c0adbf1f5c0bbbfef0910f285c4c8d178d8861a91a`
+- H1：`85c3782246ca782ab50f483bb9d2d2d47a22907ab890a3f2e53887ab0e02740e`
+
+仅日期/Close 的 SHA-256：紧凑 JSON `[[date, float(close)], ...]`：
+
+- H6：`85c0993ef99a118cfc7c81565ce2f92847142cc380cfae5b698d541cb8c5d073`
+- H3：`e232ce832ea68976c79e111041bb20d2f5b8c3417af813ad7489f6c2f5d18a9f`
+- H1：`3266b556a19007942d161070abc0a57c9c6f7233f69287510bac2c5d0fd783fb`
+
+同一 UTC 日期、相同 ticker/period/interval/seed 的重复请求 bars 完全一致，随机数生成器
+按请求重新创建，不受其他 ticker 或调用顺序影响。日期随 UTC 日变化。不同窗口重叠
+**Close** 一致，OHLC/volume 可不同，因为窗口改变了生成这些字段前的随机数位置。
+不能合并这些独立 Mock 观测，也不能推及实时数据；无需修改 Mock 确定性。
+
+### 指标对照（图表完整已取得历史）
+
+| 指标 | 报告或工具值 | 图表值 | 口径与结论 |
+| --- | ---: | ---: | --- |
+| 最大回撤 | +29.927500% | 最低 −26.4423350196% | 1y 与 6mo，不同窗口的有效结果 |
+| 当前回撤（工具） | +21.213000% | 终点 −21.2129824362% | 完整窗口不同，当前峰值恰好一致，差异为舍入 |
+| 历史价格收益 | −15.0205382870% | 终点 −15.0205382870% | 同一 observation 0；基准 2026-06-04，163.11 → 138.61；并非已验证总回报 |
+| RSI14 | 43.8964577030 | 43.8964577030 | 本次记录证明 H6 输入相同；Wilder，首个有效索引 14 |
+| MACD | −2.947727 | −2.9477271427 | 同一 H6，12/26/9，首价 EMA 初始化、34-bar warm-up；舍入 |
+| Signal | −2.309326 | −2.3093264835 | 同 MACD |
+| Histogram | −0.638401 | −0.6384006591 | 同 MACD |
+| MA20（工具） | 142.1175 | 142.1175 | 3mo 与 6mo；记录的最后 20 个 Close 一致，不代表完整历史相同 |
+| Available Price | 138.61 USD | 最后 Close 138.61 | 独立报价，Mock 故意令末价一致；报价 market as-of 不可用，历史货币未知 |
+| 年化波动率 | 28.5849068852% | N/A | 1y 日收益工具；未增加波动率图 |
+
+修改前只有通用的窗口可能不同说明，没有明确的风险指标依据。修改后顶部风险卡片显示
+请求窗口/来源；Risk 同列报告/工具与图表完整历史的回撤幅度、独立口径及负曲线定义。
+Sources & Evidence 提供所有对照、实际 observation 引用和图表哈希。数值和报告内容不变。
+
+### 边界与验证限制
+
+`consistency.py` 是纯展示辅助模块。Adapter 沿用报告已有的首个所选 payload 策略，给
+已脱敏来源增加实际 observation 索引。图表仍采用保守的首个非 error 历史观测策略，
+首个历史不安全时拒绝，不偷偷替换为后续历史；从不合并序列。ticker/mode/当前 run token
+绑定不变。裁剪不重设 MA/RSI/MACD、收益基准或运行峰值；即便展示 1M，对照表仍使用
+完整已取得历史。
+
+UI **不从 `1y` 请求推测标量输入实际日期、哈希或快照**；这些 bars 未保留在 State，
+因此显示 unavailable / unconfirmed。来源、窗口或数值相同不证明输入数据相同。
+不同来源、定义、频率、引用与缺失元数据分别披露；只有保留了同一 observation 的
+收益对照可以直接声明已核验相同输入。图表哈希描述规范化保留数据（无效 OHLC/volume
+已隔离），不是 Provider 签名。未知单位和报价行情时间继续未知；HTML 使用现有转义组件。
+没有新增请求、缓存、报告字段、市场支持或依赖。
+
+### 验证与人工 Review
+
+在实际仓库复用 Python 3.12.8 虚拟环境（Streamlit 1.67.0、Plotly 6.9.0、pytest 9.2.0），
+无依赖安装。新增 **26 项一致性测试**，并加强原有 AppTest 断言。记录实际工具输入，验证
+全部要求指标、同输入回撤舍入、Mock 调用顺序稳定性、不同观测/窗口/来源、缺失 provenance、
+完整历史基准不变。保留网络/工厂阻断；AppTest 验证一次 Agent、六次原有 Mock 历史请求、
+范围切换/rerun 不增调用、报告不变和无 Key Real 阻断。
+
+- 临时工作区首轮回归 150 passed；新增一致性测试 26 passed；一致性加 AppTest
+  **45 passed（7.34 秒）**。
+- 实际仓库定向测试 **319 passed（12.78 秒）**。
+- 实际仓库完整测试 **654 passed / 0 failed / 0 skipped（21.61 秒）**。
+- 独立 Benchmark 仅执行一次，`completed_with_unsupported`；P2-A 完成和 grounding
+  **12/12**、macro Precision/Recall/F1 **1.0**；P2-B **11 pass / 0 fail / 1 unsupported**，
+  安全终止 **10/10 = 100%**，恢复 **7/8 = 87.5%**，安全违规 **0**。
+  已 END 的 timeout checkpoint replay 仍 unsupported。
+- compileall 退出 0；`git diff --check` 无问题。测试/Benchmark 输出位于 `/tmp`，不跟踪。
+  本轮无新增测试失败；原 P4-B2 的五项 Demo 失败及间歇 Benchmark 失败记录完整保留
+  于下文/日志。本次未复现间歇超时，不代表其根因已解决。
+- 首次启动因沙箱 socket-bind `PermissionError: [Errno 1]` 失败；授权后发现 8507
+  已占用，未干扰原进程。临时服务器使用 **127.0.0.1:8511** 启动，health 返回 `ok` /
+  HTTP 200，首页 HTTP 200；检查后仅停止本次临时进程。这些环境/端口失败不是 pytest 回归。
+
+以下命令均在 `/Users/luyanran/Downloads/StockMind-AaLu` 执行：
+
+```bash
+.venv/bin/python -m pytest tests/test_chart_consistency.py tests/test_chart_data.py tests/test_charts.py tests/test_streamlit_charts.py tests/test_streamlit_ui.py tests/test_ui_adapter.py tests/test_ui_presentation.py tests/test_analysis.py tests/test_phase2_tools.py tests/test_tools.py tests/test_finalize.py tests/test_report_schema.py -v
+.venv/bin/python -m pytest -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4b21-benchmark
+.venv/bin/python -m compileall -q app tests
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m streamlit run app/ui/streamlit_app.py --server.address 127.0.0.1 --server.port 8511 --server.headless true --browser.gatherUsageStats false
+curl --fail --silent --write-out '\nhealth_http=%{http_code}\n' http://127.0.0.1:8511/_stcore/health
+curl --fail --silent --output /tmp/stockmind-p4b21-index.html --write-out 'index_http=%{http_code}\n' http://127.0.0.1:8511/
+```
+
+日志 `/tmp/stockmind-p4b21-targeted.log`、`stockmind-p4b21-full-pytest.log`；
+Benchmark JSON/Markdown 在 `/tmp/stockmind-p4b21-benchmark/evaluation-results.json`
+及 `evaluation-report.md`。均为离线契约验证，不代表真实 LLM 表现或实时市场验证。
+
+
+人工步骤：按 README 启动 Streamlit；AAPL Demo → Risk，应看到报告 1y、图表 6mo、
+不同正回撤幅度及负曲线。Sources & Evidence → Report & chart metric bases 应显示标量
+输入日期/哈希 unavailable，图表 provenance 有实际日期、引用和哈希。切换
+All Available/1M/3M/6M，展示日期改变，报告/对照数值与基准不变。切换 ticker/mode/
+Provider 和新研究不残留旧图。检查窄屏表格横向滚动、hover/zoom、无 Key Real 阻断。
+无需发起付费请求。用户确认过的旧视觉检查不代表本次新说明已通过浏览器验收。
+本会话无可用浏览器工具；AppTest/HTTP 不等于人工视觉 QA。P3-E、A 股历史真实验收、
+P4-B3 均未完成。
+
+## 金融可视化（P4-B2）
+
+2026-11-29 完成实现与离线测试。下文验收状态为当时历史记录，用户之后的有限范围
+浏览器确认见上方 P4-B2.1。本节说明当前图表
+行为，下方旧阶段章节保留各自当时的结果。用户在 P4-B2 Prompt 中报告 P4-B1 首页及
+AAPL Demo Overview 已经人工检查，但这不代表新图表通过验收。P3-D 记录不变；
+P3-E 与 A 股历史行情真实验收仍待完成。
+
+### 数据覆盖审计与边界
+
+起点为干净的 `main` / `6e4a798`（504 项测试）。中断副本
+`/tmp/stockmind-p4b2-work` 已有九个新增/修改文件，含数据、主题、图表、页面接入及
+两个测试模块。全部保留复用，再同步至实际 Downloads 仓库；未发现竞争的 P4-B2
+备份或修改归属冲突。最终验证在实际仓库执行，不仅在临时目录执行。
+
+| 数据 | 已有能力 | 图表处理 |
+| --- | --- | --- |
+| OHLCV | `get_historical_prices` 将完整 bars 写入 State observations；`StockMindAgent.run()` 返回 State | 复用本次一条匹配的历史观测，不为图表取数 |
+| MA | 工具返回带 window/period 的单值 | 复用 `compute_ma` 派生 MA20，不复制单值成曲线 |
+| RSI | 单值工具及已有 Wilder 序列函数 | 复用 `compute_rsi_series(..., 14)` |
+| MACD | 单值工具及已有 12/26/9 序列函数 | 复用 EMA 初始化方式并保留单值工具的 warm-up |
+| 收益/回撤 | 报告收益、回撤单值，另有完整价格观测 | 派生价格收益和历史峰值回撤，不改报告 |
+| 波动率 | 年化单值，可能使用不同历史窗口 | 保留单值，不新增滚动波动率图 |
+| 财务期间 | 单期报表快照，可能为 TTM/年度/未知 | 保留卡片及 provenance，不补造财务趋势 |
+| 估值 | P/E、EV/EBITDA、FCF Yield、条件满足时的 DCF | 保留卡片/假设，不生成同业基准、目标价或估值历史 |
+
+历史 payload 含 period、interval、source、获取时间及部分 notes；当前
+`HistoricalPricesResult` 没有独立货币、复权方式及成交量单位字段。图表元数据保持
+unknown，不继承报价币种。Provider note 原样保留其中的复权描述，不把自由文本推测
+成结构化字段。Demo 已有 6mo/1d 观测含 180 条合成日历日期，并非交易所日历；
+日期沿用 Mock Provider 的 UTC 当日，价格有固定种子。本阶段未为美化图表新增行情样例。
+
+### Visualization Data Architecture
+
+```text
+现有 Provider → 现有 Tool → State observations → 现有 Agent.run()
+    → adapter 证据/ticker 检查及脱敏
+    → chart_data 验证与确定性派生序列
+    → 当前 AnalysisResult / Session → 纯 Plotly builder → Streamlit 分区
+```
+
+`AnalysisResult` 增加展示运行标识及可选 `ChartHistory`，不改变公开报告 Schema，
+也不是 Agent Trace。`ChartHistory` 保存 symbol、mode、所选 Provider、source、
+observation 列表引用、请求期间、实际日期、频率、元数据、有效 bars、可用状态和限制。
+展示标识绑定一个 UI 结果，不伪装成真实工具执行轨迹；symbol、模式或结果标识不同的
+历史会被渲染层拒绝。
+
+`chart_data.py` 负责纯提取/验证及复用计算；`charts.py` 构建 Figure；
+`chart_theme.py` 统一布局颜色；`chart_ui.py` 管理控件、缺失状态及 provenance。
+页面保留六个 Tabs、卡片、安全 Markdown 和报告 JSON。Market 增加 OHLC/Close、
+成交量及 MA；Technical 增加 RSI/MACD/价格收益；Risk 增加回撤；Sources & Evidence
+增加图表来源。Overview 不重复堆放图表，原始 OHLCV 不写入 Markdown 或公开报告 JSON。
+
+### 验证策略与计算定义
+
+- 使用首条非错误历史观测，不合并来源、股票或运行。要求请求/payload/inputs 的 ticker
+  匹配，并检查所选模式/Provider 对应来源（`mock`、`yfinance`、`akshare/sina`、
+  `akshare/eastmoney`）。拒绝行级身份/单位冲突及请求与观测期间/频率不一致。
+- 解析 ISO 日期，乱序排序并披露；重复/无效日期或 Close 缺失、NaN/Inf、零、负值时，
+  拒绝整段序列，避免删除坏价格后跨缺口计算。不插值、不填充交易日。当前 Provider
+  输出日期而非可靠盘中时间戳，因此盘中历史不可用；频率未知保持未知。
+- OHL 不完整、无效或不满足 `low ≤ open/close ≤ high` 时，整张价格图降级为实际
+  Close；不由 Close 反推 K 线。成交量缺失、负值、非有限值保留为空缺，真实零值和
+  整数精度保留；不换算货币、复权或成交量单位。
+- MA20：20 条价格的简单平均，前 19 条缺失。Wilder RSI14：前 14 条缺失。
+  MACD：首个价格初始化 EMA，参数 12/26/9，前 34 条不展示，匹配原单值函数至少
+  35 条价格的要求。
+- 价格收益为 `close / 首条观测 close - 1`；裁剪后仍使用原始基准日期，不声称是
+  已确认包含股息的 Total Return。
+- 回撤为 `(close - 截至当日的历史最高价) / 历史最高价`，只用过去/当前数据。
+  图中显示负比例，报告已有回撤幅度为正数。
+- 测试在相同输入/参数下比较最后序列值与已有单值函数，包含 MACD/回撤的舍入；
+  前缀一致性测试检查无未来泄漏。报告工具可采用不同窗口（Demo MA 3mo、RSI/MACD
+  6mo、波动率/回撤 1y），不强行对齐不同输入的数值，也不回写报告。
+- 数值溢出时对应派生序列不可用，其他有效图表仍保留。单个 Figure 构建失败使用安全
+  提示，不暴露原始异常。
+
+### 交互、主题、状态与限制
+
+在一次结果映射时对完整有效历史计算 MA/RSI/MACD/收益/回撤。根据实际跨度提供
+All Available / 1M / 3M / 6M；按最后观测日期倒推日历月裁剪，明确覆盖不足、实际日期
+及条数。不重新计算窗口或重置收益/峰值基准。Hover、缩放、图例及 autoscale 留在
+客户端；原生 `st.plotly_chart` 使用 `on_select="ignore"`、`theme=None` 及容器宽度。
+`uirevision` 组合结果标识和所选范围：普通 rerun 保留缩放，切换范围重置缩放，避免
+旧窗口遮住新选数据。
+
+本地 Plotly 主题沿用 P4-B1 颜色、低干扰网格、深色 Hover、命名图例、MA/signal 虚线
+及明确单位。K 线用绿/红、成交量用蓝、RSI 用品牌色、负回撤用红。坐标文本转义，
+元数据进入 Session 前脱敏；不加载外部图表服务或 CDN。接口参考
+[Streamlit 原生 API](https://docs.streamlit.io/develop/api-reference/charts/st.plotly_chart) 和
+[Plotly K 线接口](https://plotly.com/python/candlestick-charts/)。
+
+不使用跨用户结果缓存；每个 Session 仅保存一个结果。股票/模式/Provider 改变、清除报告
+或开始新运行时，清理旧历史及范围选择。新运行失败不复用旧图；未正常完成的当前运行
+可以展示自身有效观测，但保留 timeout/error/partial 标签。Real 配置检查与逐次费用
+确认不变，不回退 Demo；密钥和原始异常不外露，图表 builder 不实例化或调用 Provider/LLM client；验证层复用已有代码规范化函数。
+
+提取上限为 2,000 条 bars、2,000,000 个 payload 字符；超过上限明确不可用，不静默
+降采样。MA 使用至多 20 个元素的窗口，其余派生数组随有效历史长度线性增长。
+此上限约束新增图表处理，不限制已有 Agent 上游 payload。`ui` 增加 `plotly>=6.9,<7`，
+本阶段只安装了 6.9.0；pandas/NumPy 已为核心依赖，未升级无关依赖或修改 requirements.txt。
+
+### 实际验证与未解决的时序失败
+
+复用 Python 3.12.8、Streamlit 1.67.0、Plotly 6.9.0、pytest 9.2.0。
+新增 **124 项离线测试**：数据/派生 78 项、Figure 27 项、AppTest 19 项。没有删除、
+跳过或削弱已有测试。测试阻断 socket/真实工厂，并计数 Demo 的一次 Agent 执行及
+六次已有历史请求；改范围、普通 rerun 不增加请求。AppTest 不能点击客户端 Tab、
+Hover/缩放，未将这些自动化结果描述为浏览器验收。
+
+- 最初实现为 **120 passed / 5 failed**（3.83 秒），新提取层把 `finite_number()` 的
+  布尔校验结果当作数值。只修复调用方，原格式化函数及金融公式不变；随后原有 UI
+  测试 **125/125 passed**（4.45 秒）。
+- 恢复执行为 **218 passed / 1 failed**（5.41 秒）：Figure 测试发现上方 K 线轴的
+  rangeslider 未明确关闭，修正两个轴并保留断言。中间新增测试 **116 passed**（6.27 秒）。
+- 实际仓库 UI/Adapter/金融/估值/Reporting 定向测试 **330 passed**（10.37 秒）；
+  增加五个缩放/范围配置测试后为 **335 passed**（10.58 秒）。完整命令见 Codex 日志。
+- 首次完整 pytest：**622 passed / 1 failed / 0 skipped**（30.39 秒）。
+  `tests/test_benchmark.py::test_cli_output_directory_and_no_credentials[False]`
+  收到 `completed_with_failures`。保存的 JSON 确认失败案例为 `missing-data`：
+  `llm_timeout`，58.37 ms，工具/观测均为零，尚未触发预设故障，预期应为 finished/no-data。
+  原评估单次调用预算为 50 ms；该次可靠性为 10 pass / 1 fail / 1 unsupported，
+  安全终止 9/10、恢复 7/8、安全违规 0。该次意外超时的根因尚未确定，不直接归为历史问题。
+- 有限复核：失败节点在工作区执行一次，**1 passed**（0.76 秒）；未改动的 `6e4a798`
+  快照执行一次，**1 passed**（0.77 秒）。一次完整诊断复跑为 **623 passed**（29.51 秒）。
+  随后独立修正缩放状态并新增五条断言，再验证最终代码，完整结果为
+  **628 passed / 0 failed / 0 skipped**（31.24 秒）。最后一次验证针对已变化的图表代码，
+  不是无限重试首轮失败。未改动评估预算、评分、注入或生产 Workflow。P4-B1 之前的
+  Benchmark 间歇失败仍未解决，也未证实两阶段具有相同根因。
+- `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4b2-benchmark`：
+  退出 0，`completed_with_unsupported`；P2-A 完成/grounding 12/12，macro P/R/F1
+  均 1.0；P2-B 11 pass / 0 fail / 1 unsupported，安全终止 10/10、恢复 7/8、安全违规 0。
+  END timeout checkpoint replay 仍 unsupported；这些是离线 scripted 检查，不是真实模型性能。
+- 最终完整命令为 `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider`。
+  `PYTHONPYCACHEPREFIX=/tmp/stockmind-p4b2-pycache .venv/bin/python -m compileall -q app tests web`
+  退出 0；`git diff --check` 通过。缓存/输出路径在仓库外。
+- 实际在 localhost:8507 启动 Streamlit，健康响应 `ok`，健康/首页 HTTP 200，之后关闭。
+  没有可用浏览器工具或截图；AppTest 验证 Demo 图表与无 Key Real 阻断，HTTP/AppTest/
+  Figure 结果不等于视觉验收。未发送真实金融 API 或付费 LLM 请求。
+
+### 人工 Review 与剩余范围
+
+在实际仓库执行 `pip install -e ".[ui]"`，然后
+`python -m streamlit run app/ui/streamlit_app.py`，打开 localhost:8501。运行 AAPL Demo，
+检查 Market K 线、成交量日期对应、MA20、Hover 数值、图例及来源/未知单位。先缩放至
+较早日期，再切换 1M、All Available：旧缩放应重置，实际覆盖应与说明一致。检查 RSI、
+MACD、价格收益基准日期和负回撤；检查 DCF 缺失、财务单期卡片和 Markdown/JSON；
+换股票/模式/Provider 应清空旧结果。无凭据时，即使勾选费用确认，Real 仍阻断。
+检查窄窗、对比度、轴/图例溢出和键盘操作；人工 Review 不提交付费请求。
+
+本轮未新增财务/估值趋势、同业/目标价对比、滚动波动率、预测/盘中图表或完整 Agent Trace。
+P4-B3 后续可完善可观测性/导航；本阶段没有实现 P4-B3、P4-C 或部署。时序失败原因与
+浏览器验收仍为后续事项；不增加真实 LLM E2E 或 A 股历史验收结论。
+
+
 ## Research Terminal UI（P4-B1）
 
 ### 范围与 Design System

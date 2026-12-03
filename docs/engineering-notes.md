@@ -5,6 +5,366 @@
 This page keeps contributor-oriented implementation details out of the project
 home page.
 
+## Chart & Report Consistency Audit (P4-B2.1)
+
+2026-11-30: retained all 15 uncommitted P4-B2 files (SHA-256 matched the previous
+sync manifest). Changes are limited to UI provenance/basis disclosure, tests and
+these documents. No Agent, provider, formula, report schema/assembler, evaluation
+score, timeout budget or dependency changed in this audit.
+
+### Finding and evidence
+
+The user reported successful browser rendering of AAPL Demo candles, volume,
+MA20, drawdown, dark theme, Mock labels and the no-key Real block. Their screenshot
+showed report maximum drawdown 29.93%, versus a curve visually near −26.5%.
+The screenshot estimate was not treated as an exact value or a calculation bug.
+An instrumented **offline existing Demo Agent run**, with socket connections
+forbidden, measured **29.9275%** in the report and **−26.4423350196%** at the chart
+minimum. State finished; UI partial because unavailable fields, including DCF,
+remain unavailable. There were no run errors.
+
+This is a **window difference plus insufficiently explicit UI disclosure**, not
+a formula error: the risk tool requests **1y / 365 calendar bars**, while the
+chart consumes the explicit **6mo / 180-bar history observation**. The 1y worst
+segment is 2026-01-08 Close 160.02 → 2026-03-18 Close 112.13, outside the chart's
+acquired range. The 6mo worst segment is 2026-06-16 Close 175.93 → 2026-09-11 Close
+129.41. Both algorithms use Close and a running peak; the tool reports positive
+maximum/current magnitudes rounded to six decimals, the chart negative unrounded
+fractions. Applying both to **the same recorded input** agrees within 0.0000005
+absolute fractional units. No number was overwritten to force agreement.
+
+### All history requests in that run
+
+All six requests: AAPL, Mock provider, source `mock`, frequency `1d`. Currency,
+adjustment and volume unit are **unknown** in historical results. Technical
+observations identify their source as `computed from mock data`. References below
+are real indices in this run's State observations, not fabricated provider IDs.
+The instrumented audit captured internal tool inputs; production State retains
+only the explicit history tool's bars, not the internal histories of scalar tools.
+
+| Tool | Observation index | Requested period | Actual dates (inclusive) | Bars | First / last Close | Fingerprint |
+| --- | --- | --- | --- | ---: | --- | --- |
+| get_historical_prices | 0 | 6mo | 2026-06-04 – 2026-11-30 | 180 | 163.11 / 138.61 | H6 |
+| calculate_ma | 10 | 3mo | 2026-09-02 – 2026-11-30 | 90 | 137.20 / 138.61 | H3 |
+| calculate_rsi | 11 | 6mo | 2026-06-04 – 2026-11-30 | 180 | 163.11 / 138.61 | H6 |
+| calculate_macd | 12 | 6mo | 2026-06-04 – 2026-11-30 | 180 | 163.11 / 138.61 | H6 |
+| calculate_volatility | 13 | 1y | 2025-12-01 – 2026-11-30 | 365 | 140.25 / 138.61 | H1 |
+| calculate_drawdown | 14 | 1y | 2025-12-01 – 2026-11-30 | 365 | 140.25 / 138.61 | H1 |
+
+Normalized historical data SHA-256 (date/open/high/low/close/volume, date-sorted
+bars, compact sorted-key JSON, no retrieval timestamp):
+
+- H6: `c1f299e7a2777703eae2d0c2add8c6834db0bb847d9819bf2cf0ce59d1b789d3`
+- H3: `fada626f1225b1c74c8ca0c0adbf1f5c0bbbfef0910f285c4c8d178d8861a91a`
+- H1: `85c3782246ca782ab50f483bb9d2d2d47a22907ab890a3f2e53887ab0e02740e`
+
+Date/Close-only SHA-256 (compact JSON `[[date, float(close)], ...]`):
+
+- H6: `85c0993ef99a118cfc7c81565ce2f92847142cc380cfae5b698d541cb8c5d073`
+- H3: `e232ce832ea68976c79e111041bb20d2f5b8c3417af813ad7489f6c2f5d18a9f`
+- H1: `3266b556a19007942d161070abc0a57c9c6f7233f69287510bac2c5d0fd783fb`
+
+Repeated requests with the same ticker/period/interval/seed on the same UTC day
+returned identical bars; RNG is re-created per request. Calls in other orders or
+for other symbols do not advance shared random state. Dates shift with UTC day.
+Overlapping **closes** across periods align; OHLC/volume may differ because the
+period changes the RNG cursor before those values are generated. Do not merge
+these independent Mock observations or generalize this property to live data.
+No Mock determinism fix was needed.
+
+### Metric comparison (full acquired chart history)
+
+| Metric | Report or tool value | Chart value | Basis and conclusion |
+| --- | ---: | ---: | --- |
+| Maximum drawdown | +29.927500% | min −26.4423350196% | 1y vs 6mo; valid different windows |
+| Current drawdown (tool) | +21.213000% | final −21.2129824362% | Different full windows; coincident current peak and rounding agreement |
+| Historical price return | −15.0205382870% | final −15.0205382870% | Same observation 0; base 2026-06-04, 163.11 → 138.61; not verified total return |
+| RSI14 | 43.8964577030 | 43.8964577030 | Same H6 input in this instrumented run; Wilder, first valid index 14 |
+| MACD | −2.947727 | −2.9477271427 | Same H6, 12/26/9, first-price EMA, 34-bar warm-up; rounding |
+| Signal | −2.309326 | −2.3093264835 | Same as MACD |
+| Histogram | −0.638401 | −0.6384006591 | Same as MACD |
+| MA20 (tool) | 142.1175 | 142.1175 | 3mo vs 6mo; recorded last 20 closes match; do not claim identical full histories |
+| Available price | 138.61 USD | last Close 138.61 | Independent quote; Mock intentionally ties last Close to current price. Quote market as-of unavailable, history currency unknown |
+| Annualized volatility | 28.5849068852% | N/A | 1y daily-return tool; no volatility chart added |
+
+Before: generic warning about possible window differences, without explicit risk
+metric basis. After: headline risk cards show requested period/source; Risk shows
+report/tool and full-history chart magnitudes, their independent bases and the
+negative-curve convention. Sources & Evidence contains all comparisons, actual
+observation references and chart hashes. Values and report content are unchanged.
+
+### Boundaries and validation limits
+
+`consistency.py` is a pure presentation helper. The adapter adds actual observation
+indices to sanitized source metadata using the report's existing first-selected
+payload policy. Chart extraction retains its conservative first non-error-history
+policy and refuses an unsafe first history rather than substituting a later one.
+It never joins histories. Chart identity remains bound to ticker/mode/current-run
+token. Display clipping never resets MA/RSI/MACD, return base or running peak.
+The comparison table uses full acquired history, even when only 1M is displayed.
+
+The UI does **not** infer actual scalar input dates, hashes or snapshots from a
+request such as `1y`. Those bars are not in State, so it shows unavailable or
+unconfirmed. Matching source/window/values is not proof of identical input data.
+Different sources, definitions, frequencies, references or missing metadata are
+explicitly distinguished. Only retained same-observation return comparisons can
+claim a directly checked identical input basis. Chart hashes describe normalized
+retained data (with invalid OHLC/volume already withheld), not provider signatures.
+Unknown units and quote market timestamps stay unknown. HTML uses existing escaped
+components. No new requests, cache, report fields, market support or dependencies.
+
+### Verification and review
+
+Actual repository, existing Python 3.12.8 virtual environment (Streamlit 1.67.0,
+Plotly 6.9.0, pytest 9.2.0); no installs. **26 new consistency tests**, plus stronger
+existing AppTest assertions. Recorded-input tests verify all requested metrics,
+same-input drawdown rounding, Mock call-order stability, distinct observations/
+windows/sources, unavailable provenance and unchanged full-history bases. Existing
+network/factory guards remain; AppTest confirms one Agent run, six existing Mock
+history requests, no extra calls on range changes/rerun, unchanged reports and
+missing-key Real blocking.
+
+- Initial staging regression: 150 passed; new consistency tests: 26 passed;
+  combined consistency/AppTest: **45 passed (7.34 s)**.
+- Actual-repository targeted suite: **319 passed (12.78 s)**.
+- Actual-repository full suite: **654 passed / 0 failed / 0 skipped (21.61 s)**.
+- One standalone Benchmark: `completed_with_unsupported`; P2-A completion and
+  grounding **12/12**, macro precision/recall/F1 **1.0**; P2-B **11 pass / 0 fail /
+  1 unsupported**, safe termination **10/10 = 100%**, recovery **7/8 = 87.5%**,
+  safety violations **0**. END timeout checkpoint replay remains unsupported.
+- compileall exit 0; `git diff --check` clean. Test/benchmark output is in `/tmp`,
+  not tracked. No new test failures occurred; previous P4-B2 five Demo failures
+  and intermittent Benchmark failure records remain unchanged below/in the log.
+  This run did not reproduce the intermittent timeout; its cause remains unknown.
+- Startup first failed with sandbox socket-bind `PermissionError: [Errno 1]`;
+  after authorization, port 8507 was occupied. The existing process was left
+  untouched. A temporary server on **127.0.0.1:8511** started; health returned
+  `ok` / HTTP 200 and index HTTP 200. Only that temporary server was stopped.
+  These environment/port failures were not Python test regressions.
+
+Commands run in `/Users/luyanran/Downloads/StockMind-AaLu`:
+
+```bash
+.venv/bin/python -m pytest tests/test_chart_consistency.py tests/test_chart_data.py tests/test_charts.py tests/test_streamlit_charts.py tests/test_streamlit_ui.py tests/test_ui_adapter.py tests/test_ui_presentation.py tests/test_analysis.py tests/test_phase2_tools.py tests/test_tools.py tests/test_finalize.py tests/test_report_schema.py -v
+.venv/bin/python -m pytest -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4b21-benchmark
+.venv/bin/python -m compileall -q app tests
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m streamlit run app/ui/streamlit_app.py --server.address 127.0.0.1 --server.port 8511 --server.headless true --browser.gatherUsageStats false
+curl --fail --silent --write-out '\nhealth_http=%{http_code}\n' http://127.0.0.1:8511/_stcore/health
+curl --fail --silent --output /tmp/stockmind-p4b21-index.html --write-out 'index_http=%{http_code}\n' http://127.0.0.1:8511/
+```
+
+Logs: `/tmp/stockmind-p4b21-targeted.log`, `stockmind-p4b21-full-pytest.log`;
+Benchmark JSON/Markdown: `/tmp/stockmind-p4b21-benchmark/evaluation-results.json`
+and `evaluation-report.md`. All figures/metrics remain offline contract checks,
+not real-LLM performance or real-market validation.
+
+
+Manual review: start Streamlit with the README command; AAPL Demo → Risk should
+show report 1y versus chart 6mo, distinct positive magnitudes and the negative
+curve. Sources & Evidence → Report & chart metric bases should show unavailable
+scalar input dates/hashes, and chart provenance should show real dates/references/
+hashes. Switch All Available/1M/3M/6M: the display dates change, report/comparison
+values and base date do not. Change ticker/mode/provider and rerun; no stale chart.
+Check narrow-screen table scrolling, hover/zoom and missing-key Real blocking.
+No paid requests are needed. User-confirmed earlier visual checks are not a claim
+that this new disclosure has received browser acceptance. Browser tools are not
+available in this session; AppTest and HTTP checks are not manual visual QA.
+P3-E, live A-share historical acceptance and P4-B3 remain uncompleted.
+
+## Financial Visualization (P4-B2)
+
+Implemented and offline-tested on 2026-11-29. The original review status below
+is historical; see P4-B2.1 above for the user’s subsequent scoped browser review. This section describes current chart behavior. Earlier stage sections
+below retain their historical outcomes. The P4-B2 task reports that the P4-B1
+home page and AAPL Demo Overview received manual review; that does not validate
+the new charts. P3-D acceptance is unchanged; P3-E and live A-share historical
+acceptance remain pending.
+
+### Data availability audit and boundary
+
+The starting repository was clean `main` / `6e4a798` (504 tests). The interrupted
+copy at `/tmp/stockmind-p4b2-work` contained nine changed/new files, including
+chart data, theme, builders, integration and two test modules. All were preserved
+and reused, then synchronized with the actual Downloads repository. No competing
+P4-B2 backup or ownership conflict was found. Final validation ran in the actual
+repository, not only the temporary copy.
+
+| Data | Existing capability | Visualization treatment |
+| --- | --- | --- |
+| OHLCV | `get_historical_prices` serializes full bars into State observations; `StockMindAgent.run()` returns that State | Reuse one matching current-run observation; never fetch for charts |
+| MA | Tool returns a scalar with its window/period | Derive MA20 with existing `compute_ma`; do not repeat a scalar as a line |
+| RSI | Scalar tool plus existing Wilder series function | Reuse `compute_rsi_series(..., 14)` |
+| MACD | Scalar tool plus existing 12/26/9 series function | Reuse series/EMA initialization; mask scalar-tool warm-up |
+| Return/drawdown | Report return and scalar drawdown; full prices available separately | Derive price-return and past-peak drawdown series, without changing the report |
+| Volatility | Annualized scalar, potentially requested over a different history | Keep scalar; no rolling-volatility chart |
+| Financial periods | Latest single statement snapshots, possibly TTM/annual/unknown | Keep cards and provenance; no fabricated financial trends |
+| Valuation | Existing P/E, EV/EBITDA, FCF Yield and conditional DCF | Keep cards/assumptions; no peer benchmarks, targets or valuation trends |
+
+Historical payloads contain period, interval, source, retrieval timestamp and
+sometimes notes, but the current `HistoricalPricesResult` has no independent
+currency, adjustment-basis or volume-unit fields. These remain unknown in chart
+metadata; quote currency is not inherited. Provider notes are preserved, including
+any adjustment description, without turning prose into a guessed structured field.
+The Demo's existing 6mo/1d history contains 180 synthetic calendar-date rows;
+it is not an exchange trading calendar. Its dates follow the existing Mock
+Provider's UTC date; prices are seeded. No additional display fixture was invented.
+
+### Visualization Data Architecture
+
+```text
+Existing Provider → Existing Tool → State observations → existing Agent.run()
+    → adapter evidence/ticker checks + sanitization
+    → chart_data validation and deterministic derived sequences
+    → current AnalysisResult / session → pure Plotly builders → Streamlit tabs
+```
+
+`AnalysisResult` adds a presentation run token and optional `ChartHistory`, not a
+public report-schema field or Agent trace. `ChartHistory` carries symbol, mode,
+selected provider, source, observation-list reference, requested period, actual
+dates, frequency, metadata, validated bars, availability and warnings. The token
+binds charts to one UI result; it is not presented as a real tool-execution trace.
+The renderer refuses data bound to a different symbol, mode or result token.
+
+`chart_data.py` is pure extraction/validation and numerical reuse; `charts.py`
+builds Figures; `chart_theme.py` owns shared colors/layout; `chart_ui.py` handles
+chart controls, missing states and provenance. The page retains six tabs, existing
+cards, safe Markdown and report JSON. Market adds OHLC/Close, volume and MA;
+Technical adds RSI/MACD/price return; Risk adds drawdown; Sources & Evidence adds
+chart provenance. Overview is intentionally not filled with duplicate charts.
+No raw OHLCV dump is added to Markdown or the public report JSON.
+
+### Validation and definitions
+
+- Use the first non-error history observation, without merging sources, stocks or
+  runs. Require matching request/payload/input tickers and the selected mode/provider
+  source (`mock`, `yfinance`, `akshare/sina` or `akshare/eastmoney`). Reject conflicting
+  row-level identities/units and inconsistent request/response period or interval.
+- Parse ISO date-only values, sort ascending with disclosure, reject the entire
+  series for duplicate/invalid dates or non-finite, missing, zero or negative Close.
+  This avoids silently bridging removed prices. No dates are filled or interpolated.
+  Intraday observations are unavailable because current providers serialize dates
+  without reliable intraday timestamps. Unknown frequency stays unknown.
+- Incomplete/invalid OHL or inconsistent `low ≤ open/close ≤ high` downgrades the
+  whole price plot to actual Close values. Never reconstruct candles from Close.
+  Missing, negative or non-finite volume becomes a gap; valid zero and integer
+  precision are retained. No currency, adjustment or volume-unit conversions.
+- MA20: latest 20-bar simple average, first 19 entries missing. Wilder RSI14: first
+  14 entries missing. MACD: first-price EMA with spans 12/26/9, first 34 entries
+  withheld to match the existing scalar function's 35-close minimum.
+- Price return is `close / first observed close - 1`, with a fixed original base
+  date even after cropping. It is not verified dividend-inclusive Total Return.
+- Drawdown is `(close - running peak) / running peak`, using past/current prices
+  only. Charts show negative fractions; existing report magnitudes are positive.
+- Final sequence values are tested against existing scalar functions using identical
+  inputs/parameters, including MACD/drawdown rounding. Prefix tests guard against
+  future leakage. Report metrics may use other windows (Demo MA: 3mo, RSI/MACD:
+  6mo, volatility/drawdown: 1y); chart values are neither forced to match those
+  different inputs nor written back into the report.
+- Numerical overflow leaves the affected derived series unavailable; other valid
+  charts remain. A single figure-construction failure shows a sanitized message.
+
+### Interaction, theme, state and limits
+
+MA/RSI/MACD/return/drawdown are computed once per mapped result over all validated
+bars. Display options All Available / 1M / 3M / 6M are offered according to coverage;
+calendar-month cuts are anchored to the last observed date. Coverage shortfalls
+and actual displayed dates/counts are explicit. Cropping never recalculates a
+window or rebases returns/peaks. Plotly hover, zoom, legend and autoscale remain
+client-side; native `st.plotly_chart` uses `on_select="ignore"`, `theme=None` and
+container width. `uirevision` combines result token and selected range: ordinary
+reruns retain zoom, range changes reset it so an old zoom cannot hide new data.
+
+The local Plotly theme reuses P4-B1 colors, low-contrast grids, dark hover labels,
+named traces, dashed MA/signal lines and explicit units. Candles use green/red,
+volume blue, RSI teal and negative drawdown red. Axis text is escaped; source
+metadata is sanitized before session storage. No external chart service/CDN is
+loaded. See the [native Streamlit API](https://docs.streamlit.io/develop/api-reference/charts/st.plotly_chart)
+and [Plotly candlestick interface](https://plotly.com/python/candlestick-charts/).
+
+There is no shared result cache. One result is kept per session. Changing stock,
+mode or provider, clearing the report, or starting a new run clears previous chart
+data and range state. A failed new run cannot reuse old charts; an incomplete run
+may show its own verified observations, visibly labelled timeout/error/partial.
+Real preflight and per-run charge consent remain; no fallback to Demo. Keys and
+raw exceptions are withheld. Chart builders never instantiate or call a Provider or LLM client; validation reuses the existing symbol normalizer.
+
+Extraction is bounded at 2,000 bars and 2,000,000 payload characters; oversize data
+is withheld with a reason rather than silently downsampled. MA uses bounded
+20-element windows; other derived arrays are linear in accepted history length.
+This bounds additional chart processing, not the existing upstream Agent payload.
+Plotly `>=6.9,<7` is in `ui`; only 6.9.0 was installed for this stage. pandas/NumPy
+were already core dependencies; no unrelated upgrades or changes to requirements.txt.
+
+### Actual validation and unresolved timing failure
+
+Environment: existing Python 3.12.8, Streamlit 1.67.0, Plotly 6.9.0, pytest 9.2.0.
+Added **124 offline tests**: 78 data/derivation, 27 Figure, 19 AppTest. No existing
+test was deleted, skipped or weakened. Tests block sockets/real factories and
+count the actual Demo's one Agent run and six existing history calls; range
+changes and ordinary reruns do not add requests. Client-side tab/hover/zoom clicks
+cannot be exercised by AppTest and are not claimed as browser validation.
+
+- Initial implementation: **120 passed / 5 failed** (3.83 s), because new extraction
+  treated `finite_number()`'s boolean predicate as a value. Fixed only the caller;
+  the existing formatter and financial formulas are unchanged. Original UI tests
+  subsequently passed **125/125** (4.45 s).
+- Resume: **218 passed / 1 failed** (5.41 s). Figure inspection found the upper
+  candlestick axis's rangeslider was not explicitly disabled; fixed both axes,
+  retaining the assertion. Intermediate new-test run: **116 passed** (6.27 s).
+- Actual repository targeted UI/Adapter/financial/valuation/reporting checks:
+  **330 passed** (10.37 s), then **335 passed** (10.58 s) after adding five zoom/range
+  configuration tests. The exact targeted command is recorded in the Codex log.
+- First full pytest: **622 passed / 1 failed / 0 skipped** (30.39 s).
+  `tests/test_benchmark.py::test_cli_output_directory_and_no_credentials[False]`
+  observed `completed_with_failures`. Saved JSON identifies `missing-data`:
+  `llm_timeout`, 58.37 ms, zero tools/observations and no injected fault reached,
+  versus the expected finished/no-data behavior. The existing operation timeout
+  is 50 ms. Reliability was 10 pass / 1 fail / 1 unsupported, safe termination 9/10,
+  recovery 7/8, safety violations 0. The cause of that unexpected timeout is not
+  established; it is not automatically classified as a historical-only issue.
+- Bounded comparison: the failed node ran once in the worktree (**1 passed**, 0.76 s)
+  and once in an untouched `6e4a798` snapshot (**1 passed**, 0.77 s). A single full
+  diagnostic rerun produced **623 passed** (29.51 s). After the separate zoom-state
+  correction and five new assertions, final full pytest was **628 passed / 0 failed /
+  0 skipped** (31.24 s). This last run validates changed chart code; it is not an
+  unlimited retry of the initial Benchmark failure. No evaluation budgets, scoring,
+  injection or production workflow changed. P4-B1's earlier intermittent Benchmark
+  failure also remains unresolved; identical root causes have not been established.
+- `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4b2-benchmark`:
+  exit 0, `completed_with_unsupported`; P2-A completion/grounding 12/12, macro
+  precision/recall/F1 1.0; P2-B 11 pass / 0 fail / 1 unsupported, safe termination
+  10/10, recovery 7/8, safety violations 0. END timeout checkpoint replay remains
+  unsupported. These are scripted/offline checks, not real-LLM benchmarks.
+- Final full command: `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider`.
+  `PYTHONPYCACHEPREFIX=/tmp/stockmind-p4b2-pycache .venv/bin/python -m compileall -q app tests web`:
+  exit 0; `git diff --check` passed. Cache/output paths are outside the repository.
+- Actual Streamlit launch at localhost:8507: health body `ok`, health/index HTTP 200,
+  then stopped. No browser tool or screenshots were available. AppTest covers Demo
+  figures and no-key Real blocking; HTTP/AppTest/Figure results do not establish
+  visual acceptance. No real financial API or paid LLM request was sent.
+
+### Manual Review and remaining scope
+
+Run `pip install -e ".[ui]"` then
+`python -m streamlit run app/ui/streamlit_app.py` from the actual repository.
+Open localhost:8501, run AAPL Demo and inspect Market candles, date-aligned volume,
+MA20, hover values, legends and source/unknown-unit labels. Zoom into an early
+period, switch to 1M, then All Available: the old zoom should reset and actual
+coverage should match the caption. Inspect RSI, MACD, price-return base date and
+negative drawdown. Verify missing DCF, financial snapshot cards and Markdown/JSON;
+change symbol/mode/provider and confirm old output clears. Without credentials,
+Real must stay blocked even after consent. Inspect narrow-window layout, contrast,
+axis/legend overflow and keyboard access. Do not submit paid requests for review.
+
+This chart release does not add financial/valuation trends, peer/target comparisons,
+rolling volatility, forecast or intraday charts, or a full Agent trace. P4-B3 may improve
+observability/navigation later; this stage does not implement it, P4-C or deployment.
+The timing failures and browser acceptance remain follow-up items; no claims of
+real LLM E2E or A-share historical acceptance are added.
+
+
 ## Research Terminal UI (P4-B1)
 
 ### Scope and design system

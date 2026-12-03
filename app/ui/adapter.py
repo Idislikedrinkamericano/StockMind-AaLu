@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, MutableMapping
 
@@ -26,6 +27,7 @@ from app.reporting.markdown import report_to_markdown
 from app.schemas.report import StockResearchReport
 from app.tools import build_tools, get_data_provider
 from app.tools.providers import MockMarketDataProvider, normalize_stock_symbol
+from app.ui.chart_data import ChartHistory, extract_history
 
 DEMO_NOTICE = "Demo Mode — Offline sample data. Not live market data."
 ERRORS = {
@@ -64,6 +66,8 @@ class AnalysisResult:
     sources: list[dict[str, Any]] = field(default_factory=list)
     tool_calls: list[str] = field(default_factory=list)  # actual trace attempts, not requests
     technical: dict[str, Any] = field(default_factory=dict)  # presentation-only observed values/provenance
+    run_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    history: ChartHistory | None = None  # Bound to this result; never a shared cache.
 
 
 def validate_symbol(value: str) -> str:
@@ -134,10 +138,10 @@ def _sanitize(value: Any, errors: list[str] = ()) -> Any:
     return value
 
 
-def _observed_payloads(state: dict, symbol: str) -> list[tuple[str, dict]]:
+def _observed_payloads(state: dict, symbol: str) -> list[tuple[str, dict, str]]:
     """Read existing payloads with the same first-observation selection as the report."""
     selected = {}
-    for obs in state.get("observations", []):
+    for index, obs in enumerate(state.get("observations", [])):
         try:
             payload = json.loads(obs.get("result", "{}"))
             if not isinstance(payload, dict) or not payload or payload.get("error"):
@@ -146,10 +150,10 @@ def _observed_payloads(state: dict, symbol: str) -> list[tuple[str, dict]]:
                        (payload.get("inputs") or {}).get("ticker")]
             if any(t is not None and str(t).strip().upper() not in (symbol, "MARKET") for t in tickers):
                 continue
-            selected.setdefault(obs["tool"], payload)
+            selected.setdefault(obs["tool"], (payload, f"observations[{index}]:{obs['tool']}"))
         except (ValueError, TypeError, KeyError):
             continue
-    return list(selected.items())
+    return [(tool, payload, ref) for tool, (payload, ref) in selected.items()]
 
 
 def map_state(request: ResearchRequest, state: dict, events: list) -> AnalysisResult:
@@ -168,12 +172,12 @@ def map_state(request: ResearchRequest, state: dict, events: list) -> AnalysisRe
     kinds = list(dict.fromkeys(_error_kind(error) for error in errors))
     result.messages = [ERRORS[kind] for kind in kinds]
     payloads = _observed_payloads(state, symbol)
-    if request.mode == "Real" and any("mock" in str(p.get("source", "")).lower() for _, p in payloads):
+    if request.mode == "Real" and any("mock" in str(p.get("source", "")).lower() for _, p, _ in payloads):
         result.messages = [ERRORS["report_error"]]
         return result
     # Missing required research sections/metrics is partial, even if the graph finished.
     numeric = [v for v in report.key_metrics.values() if isinstance(v, (int, float)) and not isinstance(v, bool)]
-    has_content = bool(numeric) or any(p.get("bars") or p.get("items") or p.get("value") is not None for _, p in payloads)
+    has_content = bool(numeric) or any(p.get("bars") or p.get("items") or p.get("value") is not None for _, p, _ in payloads)
     if status != "finished":
         result.status = "timeout" if status == "timeout" else "error"
         result.messages.append(ERRORS.get(status, ERRORS["agent_error"]))
@@ -196,10 +200,10 @@ def map_state(request: ResearchRequest, state: dict, events: list) -> AnalysisRe
     safe_report = StockResearchReport.model_validate(result.report)
     result.markdown = report_to_markdown(safe_report)
     result.tool_calls = [event.tool_name for event in events if event.event_type == "tool_call"]
-    for tool, payload in payloads:
+    for tool, payload, ref in payloads:
         provenance = {key: payload.get(key) for key in (
-            "source", "timestamp", "as_of", "data_period", "period", "period_end", "note", "inputs")}
-        result.sources.append(_sanitize({"tool": tool, **provenance}, errors))
+            "source", "timestamp", "as_of", "data_period", "period", "period_end", "note", "inputs", "ticker")}
+        result.sources.append(_sanitize({"tool": tool, "observation_ref": ref, **provenance}, errors))
         if tool == "get_stock_price":
             result.quote = _sanitize({key: payload.get(key) for key in (
                 "currency", "source", "timestamp", "as_of", "data_period", "note")}, errors)
@@ -207,6 +211,9 @@ def map_state(request: ResearchRequest, state: dict, events: list) -> AnalysisRe
         if tool in metric_names and payload.get("metric") == metric_names[tool] and payload.get("source"):
             result.technical[tool] = _sanitize({key: payload.get(key) for key in (
                 "value", "inputs", "source", "timestamp", "note")}, errors)
+    result.history = extract_history(
+        _sanitize(state.get("observations", []), errors), symbol=symbol, mode=request.mode,
+        provider="mock" if request.mode == "Demo" else request.financial_provider, run_id=result.run_id)
     return result
 
 

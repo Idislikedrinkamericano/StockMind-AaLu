@@ -13,11 +13,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.ui import adapter, components as c, formatting as f
+from app.ui import chart_ui
+from app.ui.consistency import metric_basis
 from app.ui.theme import stylesheet
 
 
 def clear_result():
     st.session_state["result"] = None
+    st.session_state.pop("chart_range", None)
     st.session_state["confirmation"] = False
     st.session_state.pop("pending", None)
 
@@ -26,6 +29,7 @@ def queue_submission():
     if st.session_state.get("busy"):
         return
     st.session_state["result"] = None
+    st.session_state.pop("chart_range", None)
     st.session_state["pending"] = (
         uuid.uuid4().hex,
         adapter.ResearchRequest(st.session_state["symbol"], st.session_state["mode"],
@@ -74,9 +78,11 @@ def render_result(result):
         ("Historical Return", f.percentage(km.get("change"), signed=True), "Window: " + f.text(km.get("period")), f.return_tone(km.get("change"))),
         ("RSI", f.number(km.get("rsi"), 1), "Observed indicator · no trade signal"),
         ("P/E", f.multiple(km.get("pe")), "Multiple · see valuation periods"),
-        ("Annualized Volatility", f.percentage(km.get("annualized_volatility")), "Observed historical risk"),
-        ("Max Drawdown", f.percentage(km.get("max_drawdown")), "Observed peak-to-trough decline"),
+        ("Annualized Volatility", f.percentage(km.get("annualized_volatility")), metric_basis(result, "calculate_volatility")),
+        ("Max Drawdown", f.percentage(km.get("max_drawdown")), metric_basis(result, "calculate_drawdown")),
     ]))
+    history = chart_ui.current_history(result)
+    chart_view = chart_ui.controls(history)
     with st.container(key="terminal_workspace"):
         overview, market, technical, financial, risks, evidence = st.tabs([
             "Overview", "Market", "Technical", "Financials & Valuation", "Risk", "Sources & Evidence"])
@@ -95,6 +101,7 @@ def render_result(result):
             with st.expander("Uncertainties & coverage limitations"):
                 html(c.bullet_list(report.get("uncertainty")))
         with market:
+            chart_ui.market(chart_view)
             html(c.table(["Market field", "Observed value"], [
                 ("Available price", f.money(km.get("price"), quote.get("currency"))),
                 ("Currency", f.text(quote.get("currency"))),
@@ -112,6 +119,7 @@ def render_result(result):
             st.markdown("#### Company news")
             show_text(report.get("news_analysis"))
         with technical:
+            chart_ui.technical(chart_view)
             ma = result.technical.get("calculate_ma") or {}
             macd = result.technical.get("calculate_macd") or {}
             macd_values = macd.get("value") if isinstance(macd.get("value"), dict) else {}
@@ -124,11 +132,12 @@ def render_result(result):
                 ("MACD histogram", f.number(macd_values.get("histogram"), 3), "Observed histogram value"),
                 ("Annualized volatility", f.percentage(km.get("annualized_volatility")), "Historical annualized risk"),
                 ("Maximum drawdown", f.percentage(km.get("max_drawdown")), "Historical peak-to-trough decline"),
-            ], caption="Values are copied from existing metrics and sourced tool observations. No indicators are calculated in the UI."))
+            ], caption="Table values are copied from existing metrics and sourced tool observations. Chart series are separately derived from the acquired history; report values are unchanged."))
             with st.expander("Technical narrative & input provenance"):
                 show_text(report.get("technical_analysis"))
                 st.json(result.technical)
         with financial:
+            st.info("Financial trends unavailable: current tools expose single-period snapshots, without a comparable multi-period series. No financial or valuation history is invented.")
             st.markdown("#### Financial snapshot")
             html(c.metric_grid([
                 ("Revenue", f.compact_number(km.get("revenue")), "Statement currency: N/A"),
@@ -156,12 +165,13 @@ def render_result(result):
                          "valuation_metadata": km.get("valuation_metadata", {})})
             st.caption("Missing DCF remains N/A. Unknown cash-flow semantics cannot support a DCF estimate.")
         with risks:
+            chart_ui.risk(chart_view, result)
             drawdown = result.technical.get("calculate_drawdown") or {}
             dd = drawdown.get("value") if isinstance(drawdown.get("value"), dict) else {}
             html(c.metric_grid([
-                ("Annualized Volatility", f.percentage(km.get("annualized_volatility")), "Historical risk, not a probability"),
-                ("Max Drawdown", f.percentage(km.get("max_drawdown")), "Historical decline"),
-                ("Current Drawdown", f.percentage(dd.get("current_drawdown")), "From sourced drawdown observation"),
+                ("Annualized Volatility", f.percentage(km.get("annualized_volatility")), metric_basis(result, "calculate_volatility")),
+                ("Max Drawdown", f.percentage(km.get("max_drawdown")), metric_basis(result, "calculate_drawdown")),
+                ("Current Drawdown", f.percentage(dd.get("current_drawdown")), metric_basis(result, "calculate_drawdown")),
             ]))
             show_text(report.get("risk_analysis"))
             st.markdown("#### Bear Case")
@@ -169,6 +179,8 @@ def render_result(result):
             st.markdown("#### Uncertainties")
             html(c.bullet_list(report.get("uncertainty")))
         with evidence:
+            chart_ui.evidence(history)
+            chart_ui.consistency(result, history)
             if result.sources:
                 rows = []
                 for item in result.sources:

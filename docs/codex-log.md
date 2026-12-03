@@ -5482,3 +5482,2200 @@ AppTest 实际验证首页、Demo 结果、无 Key Real、错误/部分/运行�
   非法代码须显示错误；缩窄窗口检查折行与控件。此次 Review 不执行付费请求。
 - 无需重新实现中断前代码，已复用且同步至实际仓库；后续可直接基于 Downloads 工作区 Review。
 - 没有 Commit / Push / Tag / Release，Git HEAD 保持 6ceeda9。
+
+
+## 2026-11-29 — P4-B2 Financial Visualization（含 2026-11-27 开发及断点恢复）
+
+### 用户完整原始 P4-B2 Prompt
+
+````markdown
+# StockMind P4-B2 — Financial Visualization
+
+## 0. 项目背景与当前开发状态
+
+你现在负责 StockMind-AaLu 项目的 P4-B2 开发。
+
+StockMind 是基于 Python、LangGraph 和 ReAct 架构的 AI 股票研究 Agent，具备金融数据获取、技术指标计算、基本面分析、估值、风险分析、证据约束、确定性报告生成和离线评估能力。
+
+实际项目目录：
+
+`/Users/luyanran/Downloads/StockMind-AaLu`
+
+当前稳定基线：
+
+- Branch: `main`
+- Commit: `6e4a798`
+- Working tree: clean
+- P0–P1：核心 Agent 与金融分析能力已实现。
+- P2：离线评估、可靠性测试及 Benchmark 已实现。
+- P3-C：Provider 兼容性及限流保护已实现。
+- P3-D：真实金融 Provider 验收部分通过。
+- P3-E：真实 LLM Agent E2E 尚未验收。
+- P4-A：Streamlit Web UI MVP 已完成。
+- P4-B1：Research Terminal UI Redesign 已实现并提交。
+- 当前完整测试基线：504 passed。
+
+P4-B1 首次完整测试曾出现 501 passed、3 failed，三个失败来自 Benchmark 相关测试。后续单独测试及完整测试未复现，根因尚未确认。
+
+不得将该问题描述为已经解决。
+
+P4-B1 首页和 AAPL Demo Overview 已经过人工视觉检查，其余人工检查结果尚未全部确认。
+
+本阶段直接执行代码开发、测试及文档同步，不要只提供设计方案。
+
+---
+
+## 1. 本阶段目标
+
+为现有 StockMind Research Terminal 增加专业、交互式、可追溯的金融数据可视化能力。
+
+主要目标：
+
+1. 市场行情可视化。
+2. 技术指标可视化。
+3. 基本面及估值可视化。
+4. 风险指标可视化。
+5. 建立可靠的 Agent-to-UI 时间序列数据传递机制。
+6. 保留现有数据真实性、安全机制及工程边界。
+
+目标是让 StockMind 从以文本和指标卡片为主的研究工作区，升级为具有金融图表能力的 AI Equity Research Terminal。
+
+所有图表必须基于实际存在的工具观测数据，或者由有效观测数据通过明确、可测试的确定性方法派生。
+
+**不能为了让页面看起来完整而编造数据。**
+
+---
+
+## 2. 开发前检查
+
+首先检查：
+
+- 当前 Git 状态及 HEAD。
+- 实际项目目录。
+- pyproject.toml。
+- 当前 UI 实现。
+- Agent 执行结果结构。
+- LangGraph State。
+- Tool Observation 数据结构。
+- Market Data Provider 接口。
+- Mock Provider。
+- 历史行情工具。
+- 技术指标计算模块。
+- 基本面及估值模块。
+- 风险计算模块。
+- Report Schema。
+- 当前测试及 Benchmark。
+
+重点阅读：
+
+- `app/ui/adapter.py`
+- `app/ui/streamlit_app.py`
+- `app/ui/components.py`
+- `app/ui/formatting.py`
+- `app/ui/theme.py`
+- `app/ui/styles.css`
+- `app/reporting/markdown.py`
+- `.streamlit/config.toml`
+
+其他文件路径以实际仓库为准，不得假设不存在的模块。
+
+在开发前明确：
+
+- 历史 OHLCV 数据是否已经保存在工具观测中。
+- 是否可以从现有 Agent 运行结果取得完整历史序列。
+- 当前历史数据的时间范围、频率、复权方式及货币单位。
+- MA、RSI、MACD 是否仅有最终数值，还是已有完整序列。
+- 是否已有历史财务报表序列。
+- 是否已有收益及回撤序列。
+- 当前数据 provenance 是否足以支持图表。
+- 如何在不重复请求 Provider 的情况下将数据传递至 UI。
+
+必须根据实际检查结果决定支持哪些图表。
+
+不得假设所有目标图表所需的数据已经存在。
+
+---
+
+## 3. 技术选型
+
+继续使用：
+
+- Python
+- Streamlit
+- LangGraph
+- 现有金融数据 Provider
+- 现有报告生成机制
+- Pytest
+- Streamlit AppTest
+
+新增或复用：
+
+- Plotly：交互式金融图表。
+- Pandas：必要的时间序列整理。
+
+优先检查现有依赖。
+
+如果 Plotly 尚未包含在 UI 安装依赖中，将其加入 `ui` optional dependency，并使用合理、经过验证的版本范围。
+
+Pandas 如果已经存在，不重复声明不必要的依赖。
+
+禁止：
+
+- 引入 React、Next.js、Node.js。
+- 引入独立前端构建流程。
+- 引入新的数据库或外部图表服务。
+- 加载外部 CDN 脚本。
+- 使用需要额外付费的金融图表 API。
+- 引入与本阶段无关的大规模依赖。
+
+---
+
+## 4. 本阶段开发边界
+
+P4-B 后续规划：
+
+- P4-B1：Research Terminal UI Redesign。
+- P4-B2：Financial Visualization。
+- P4-B3：Agent Observability。
+- P4-C：Product Readiness。
+- P5：Deployment & v1.0.0。
+
+本阶段仅完成 P4-B2。
+
+允许：
+
+- 新增图表数据模型。
+- 新增时间序列提取与验证模块。
+- 新增图表构建模块。
+- 扩展 UI Adapter 的展示数据。
+- 在必要情况下最小化调整 Agent 输出中的观测数据传递机制。
+- 复用现有确定性指标计算函数。
+- 增加仅用于可视化的确定性派生序列。
+- 新增相应测试。
+
+禁止：
+
+- 重写 LangGraph Agent。
+- 改变现有金融指标公式。
+- 改变已有估值模型。
+- 修改投资分析结论生成逻辑。
+- 重构 Provider 架构。
+- 修改 Evaluation 评分标准。
+- 修改 Benchmark 超时预算来掩盖测试失败。
+- 提前实现完整 Agent Trace。
+- 提前实现生产部署。
+- 擅自调用真实金融 API 或付费 LLM。
+- 擅自 commit、push、tag 或 release。
+
+---
+
+## 5. Visualization Data Architecture
+
+本阶段优先解决数据流，而不是直接编写 Plotly 图表。
+
+建议架构：
+
+    Existing Provider
+          |
+    Existing Financial Tool
+          |
+    Existing Tool Observation
+          |
+    Agent Execution Result
+          |
+    Visualization Data Extraction
+          |
+    Validation & Provenance
+          |
+    UI Adapter / Session State
+          |
+    Plotly Chart Builders
+          |
+    Streamlit Research Workspace
+
+具体实现以现有代码结构为准。
+
+### 5.1 Single Source of Truth
+
+图表应复用当前研究运行已经获取的数据。
+
+禁止：
+
+- UI 直接调用 yfinance。
+- UI 直接调用 AkShare。
+- 图表组件直接调用 Provider。
+- 切换 Tab 时重新请求金融数据。
+- 修改图表时间范围时自动请求金融数据。
+- Plotly 交互触发新的 Agent 运行。
+- 为绘图重新调用 LLM。
+
+如果当前 Agent 没有获取某类数据，则显示 unavailable，或者在现有合法观测范围内提供降级展示。
+
+不能为了补齐图表而悄悄增加网络请求。
+
+### 5.2 Visualization Data Model
+
+根据实际需求建立独立、轻量、可验证的展示数据模型。
+
+建议包含：
+
+- Symbol。
+- Market。
+- Currency。
+- Provider / Source。
+- Data frequency。
+- Requested period。
+- Observed date range。
+- Adjustment basis。
+- Actual observations。
+- Availability status。
+- Missing data reason。
+- Provenance reference。
+- Demo / Real mode。
+
+以上字段为建议，不要求创建与现有结构重复的 Schema。
+
+未知字段必须保持未知，不得凭空补造。
+
+图表数据必须与当前运行的 ticker、模式和来源一致。
+
+### 5.3 Data Lifecycle
+
+图表数据应绑定到当前研究结果。
+
+当发生以下操作时，应与现有报告一起正确清理：
+
+- 股票代码改变。
+- Demo / Real 模式改变。
+- Provider 改变。
+- 新研究开始。
+- 新研究失败。
+- 当前报告被清除。
+
+禁止跨股票、跨模式或跨运行复用错误归属的历史数据。
+
+---
+
+## 6. Historical Data Validation
+
+建立严格的历史数据验证机制。
+
+根据现有 Provider 契约处理：
+
+- 日期。
+- Open。
+- High。
+- Low。
+- Close。
+- Volume。
+- Currency。
+- Frequency。
+- Adjustment basis。
+
+要求：
+
+- 日期能够正确解析。
+- 日期顺序明确。
+- 重复日期必须采用明确且可测试的处理策略。
+- 不接受 NaN 或 Inf 作为有效价格。
+- 不接受无效 OHLC 关系。
+- 不接受负成交量。
+- 缺失成交量不能自动填充为零。
+- 真实零成交量不能被误认为缺失。
+- 不将缺失交易日插值为虚构行情。
+- 不自动补造交易日。
+- 不擅自改变复权方式。
+- 不擅自转换货币。
+- 不擅自转换成交量单位。
+- 不混合不同股票或不同来源的数据。
+- 不将日报价描述为实时行情。
+
+无效或不完整的数据应采用明确的拒绝、过滤或降级策略，并保留限制说明。
+
+尽可能复用现有 Provider 和金融工具的验证逻辑，避免重复实现相互冲突的规则。
+
+---
+
+## 7. Market Visualization
+
+### 7.1 主价格图
+
+在 Market Tab 中加入专业的交互式价格图。
+
+优先实现：
+
+- Candlestick Chart。
+- Open / High / Low / Close。
+- 日期轴。
+- 价格轴。
+- Hover Tooltip。
+- 数据来源。
+- 实际历史期间。
+- 货币单位。
+- 已知复权方式。
+
+如果现有有效观测仅包含 Close，则允许降级为 Close Price Line Chart。
+
+不得通过 Close 人工构造 Open、High 或 Low。
+
+### 7.2 Volume Chart
+
+如果存在有效成交量数据，加入成交量柱状图。
+
+要求：
+
+- 与价格图共享时间轴或具有一致的时间范围。
+- 成交量使用实际观测值。
+- 不擅自转换单位。
+- 缺失成交量时显示 unavailable。
+- 不将未知成交量填充为零。
+
+### 7.3 Moving Averages
+
+根据实际可用数据和现有指标定义，支持合理的 MA Overlay。
+
+优先复用现有指标计算方法。
+
+如果现有工具只返回单个 MA 数值，不得将该值复制为完整历史曲线。
+
+允许从同一有效历史价格序列派生滚动 MA，但必须：
+
+- 使用与现有指标定义一致的计算方法。
+- 明确标识为 computed from observed history。
+- 保留 warm-up 缺失区间。
+- 不使用未来数据。
+- 不修改核心指标公式。
+- 添加数值一致性测试。
+
+如果历史数据不足以计算某个窗口，不展示该均线。
+
+### 7.4 时间范围选择
+
+允许用户在已获取的数据范围内切换：
+
+- 1M。
+- 3M。
+- 6M。
+- All Available。
+
+具体选项根据实际历史数据决定。
+
+要求：
+
+- 不请求新的历史数据。
+- 不重新运行 Agent。
+- 不把六个月数据标为一年。
+- 显示实际覆盖日期。
+- 对不足指定范围的数据明确提示。
+
+如果使用预先计算的指标序列，应先在完整已获取历史上计算，再根据用户选择裁剪展示窗口，避免切换显示范围改变指标定义。
+
+---
+
+## 8. Technical Visualization
+
+在 Technical Tab 中增加技术指标可视化。
+
+### 8.1 RSI
+
+优先使用已有 RSI 历史序列。
+
+如果没有完整序列，但存在足够有效的历史价格数据，可以复用现有 RSI 算法派生历史序列。
+
+要求：
+
+- 与项目现有 RSI 定义一致。
+- 保留真实 warm-up 区间。
+- 不使用未来数据。
+- 不擅自切换 Wilder RSI 或其他算法。
+- 不生成买入或卖出信号。
+- 不将参考阈值描述为确定交易建议。
+
+如果无法保证算法一致性，仅保留已有 RSI 数值，并说明历史序列不可用。
+
+### 8.2 MACD
+
+在实际支持时展示：
+
+- MACD Line。
+- Signal Line。
+- Histogram。
+
+必须与现有 MACD 参数及 EMA 初始化方式一致。
+
+如果当前实现仅支持部分 MACD 指标，不能擅自假设其他数值。
+
+缺失的序列应明确标注。
+
+### 8.3 Historical Return
+
+允许基于同一有效历史价格序列展示累计价格收益曲线。
+
+要求：
+
+- 明确收益计算定义。
+- 明确起始日期。
+- 区分价格收益与包含股息的总收益。
+- 不将未经确认的复权数据描述为 Total Return。
+- 不将图表起点改变后的收益与原报告历史收益混为一谈。
+- 不覆盖现有报告中的历史收益指标。
+
+### 8.4 指标一致性
+
+新增可视化序列不得修改现有 Agent 报告。
+
+对于能够进行一致性验证的指标，应检查最后一个有效序列值与同输入、同参数下的现有计算结果是否一致。
+
+如果由于数据范围或算法定义不同而无法直接比较，应记录差异，而不是强行调整数值。
+
+---
+
+## 9. Financials & Valuation Visualization
+
+基本面可视化必须严格遵循实际财务数据覆盖范围。
+
+### 9.1 多期间数据
+
+仅在当前研究已经取得有效的多期间财务数据时，展示：
+
+- Revenue Trend。
+- Net Income Trend。
+- Operating Cash Flow Trend。
+- Free Cash Flow Trend。
+
+要求：
+
+- 明确年度或季度。
+- 明确实际财务期间。
+- 明确货币单位。
+- 不混合不同财务口径。
+- 不混合年度和季度数据。
+- 不将 TTM 当作普通财年。
+- 不补造缺失期间。
+- 不使用未来财务数据。
+
+### 9.2 单期间数据
+
+如果现有工具仅提供单期间财务数据：
+
+- 不创建虚构历史趋势。
+- 不复制当前数值到多个历史期间。
+- 保留 P4-B1 的财务指标卡片及表格。
+- 可以在具有明确比较意义、相同单位及可比口径时，增加单期间财务结构图。
+
+如果财务币种未知，必须明确显示未知。
+
+不得根据股票价格货币推断财报货币。
+
+### 9.3 Valuation
+
+保留已有：
+
+- P/E。
+- P/B。
+- EV/EBITDA。
+- FCF Yield。
+- DCF。
+
+具体展示内容以实际报告支持字段为准。
+
+不要求所有指标都必须存在。
+
+禁止：
+
+- 将不同单位的估值指标放在同一无意义的比较坐标轴上。
+- 生成没有历史数据支持的估值趋势。
+- 虚构行业平均值。
+- 虚构同业估值。
+- 虚构目标价。
+- 将缺失 DCF 显示为零。
+- 修改现有估值公式。
+- 生成未经支持的高估或低估判断。
+
+如果没有适合绘图的估值数据，保留现有专业卡片与表格即可。
+
+---
+
+## 10. Risk Visualization
+
+在 Risk Tab 中增加基于有效历史数据的风险图表。
+
+### 10.1 Drawdown Chart
+
+允许基于同一有效历史价格序列计算回撤曲线。
+
+要求：
+
+- 使用截至当前时点的历史最高价格。
+- 不使用未来数据。
+- 明确历史覆盖范围。
+- 与现有最大回撤定义保持一致。
+- 明确负值曲线与正值回撤幅度之间的展示区别。
+- 对有效结果进行数值一致性测试。
+
+如果无法获得有效历史序列，则保留现有最大回撤和当前回撤指标。
+
+### 10.2 Volatility
+
+保留现有 Annualized Volatility。
+
+只有在具备明确、可测试的计算定义及足够历史数据时，才增加 Rolling Volatility 图。
+
+必须明确：
+
+- 滚动窗口。
+- 收益定义。
+- 年化因子。
+- 数据频率。
+- Warm-up 区间。
+
+不得因为需要图表而修改现有年化波动率计算逻辑。
+
+### 10.3 风险表达
+
+禁止：
+
+- 虚构 Risk Score。
+- 虚构未来亏损概率。
+- 虚构 VaR。
+- 虚构风险预测。
+- 将历史风险直接解释为未来风险保证。
+
+---
+
+## 11. Chart Design System
+
+所有图表必须延续 P4-B1 的视觉设计。
+
+当前主要颜色：
+
+- Main background: `#0B1019`
+- Card background: `#131C2B`
+- Primary text: `#F1F5F9`
+- Secondary text: `#94A3B8`
+- Border: `#263244`
+- Brand accent: `#38D6B4`
+- Positive: `#2DD4A4`
+- Negative: `#F87171`
+- Warning: `#F0B65A`
+- Information: `#60A5FA`
+
+建立统一的 Plotly Theme 或 Figure Layout Helper。
+
+要求：
+
+- 图表背景与现有 UI 协调。
+- 坐标轴和网格线保持低干扰。
+- Hover Tooltip 清晰。
+- 图例简洁。
+- 标题及单位明确。
+- 正负颜色具有统一语义。
+- 多条曲线具有足够区分度。
+- 不仅依靠颜色表达重要含义。
+- 图表宽度适应容器。
+- 不产生明显横向溢出。
+- 不添加无意义渐变或装饰。
+- 不依赖外部 CDN。
+- 不覆盖原有 Streamlit 安全提示。
+
+允许根据实际渲染情况调整具体样式。
+
+---
+
+## 12. Research Workspace Integration
+
+保留 P4-B1 六个研究分区：
+
+- Overview。
+- Market。
+- Technical。
+- Financials & Valuation。
+- Risk。
+- Sources & Evidence。
+
+### Overview
+
+保留六项关键指标和研究摘要。
+
+如果当前运行具有有效历史价格序列，可以增加一张紧凑的价格概览图。
+
+避免重复展示大量图表。
+
+### Market
+
+作为主要金融行情工作区。
+
+优先展示 K 线、成交量和可用均线。
+
+### Technical
+
+展示实际支持的 RSI、MACD 及历史收益图。
+
+### Financials & Valuation
+
+根据真实数据覆盖范围展示财务图表、卡片或表格。
+
+### Risk
+
+展示实际支持的回撤曲线及风险指标。
+
+### Sources & Evidence
+
+继续展示原有来源信息，并增加必要的图表数据 provenance。
+
+本阶段不实现完整 Agent Trace。
+
+### Full Report
+
+保留完整 Markdown 和结构化 JSON。
+
+不要求将全部原始 OHLCV 序列写入 Markdown 报告。
+
+不为绘图而改变现有公开报告 Schema，除非确有必要且能够保持兼容性。
+
+---
+
+## 13. Demo / Real Mode
+
+### Demo Mode
+
+必须使用当前 Mock Provider 和 Scripted Model 已经产生的有效观测。
+
+不得新增专门用于美化页面的虚构行情序列。
+
+允许使用现有确定性 Mock 历史行情。
+
+图表附近必须清楚标注：
+
+- Synthetic data。
+- Demo research。
+- Not live market data。
+
+继续明确 Demo 使用固定 scripted tool sequence，不代表自主 LLM 决策。
+
+### Real Mode
+
+保留：
+
+- API Key 检查。
+- Provider 检查。
+- 模型配置检查。
+- 市场兼容性检查。
+- 逐次费用确认。
+- 缺少配置时阻断。
+- 不静默回退 Demo。
+- 限流及超时处理。
+
+Real Mode 图表只能展示当前真实运行实际取得的有效观测。
+
+如果没有真实数据，则不展示模拟图表作为替代。
+
+本阶段不执行真实 LLM 或金融 API 验收。
+
+---
+
+## 14. Empty、Partial 与 Error States
+
+每个图表组件都必须支持缺失数据状态。
+
+可能的原因包括：
+
+- Historical data unavailable。
+- Insufficient observations。
+- Volume unavailable。
+- Financial periods unavailable。
+- Invalid historical observations。
+- Provider rate limit。
+- Provider timeout。
+- Unsupported data type。
+
+实际提示应来自已知状态，不得编造失败原因。
+
+要求：
+
+- 单个图表不可用不应导致整个页面崩溃。
+- 部分完成时保留其他有效图表。
+- 不用零值替代缺失数据。
+- 不用虚构曲线替代缺失数据。
+- 不显示上一只股票的图表。
+- 不泄露敏感配置或原始异常。
+- 保留现有安全错误映射。
+
+---
+
+## 15. 性能与状态管理
+
+图表构建必须与 Agent 执行解耦。
+
+要求：
+
+- 切换 Tabs 不重新执行 Agent。
+- 修改图表显示范围不重新执行 Agent。
+- Plotly 缩放、Hover、图例操作不触发金融请求。
+- 不重复计算不必要的历史指标。
+- 不无限累积历史研究数据。
+- 不将敏感 Real Mode 数据放入跨用户共享缓存。
+- 不将 API Key 写入图表数据。
+- 不在 UI 中执行昂贵且无边界的数据处理。
+
+如果使用缓存，必须明确：
+
+- 缓存范围。
+- 数据归属。
+- 失效条件。
+- 内存边界。
+- Demo / Real 隔离。
+
+对于过长时间序列，应使用明确、可测试的展示策略。
+
+不得通过不透明的降采样改变 OHLC 含义。
+
+---
+
+## 16. 模块组织
+
+建议根据实际代码结构新增：
+
+- `app/ui/chart_data.py`
+- `app/ui/charts.py`
+- `app/ui/chart_theme.py`
+
+以上路径仅为建议。
+
+职责划分：
+
+- Chart Data：提取、验证、整理和 provenance。
+- Chart Builders：构建 Plotly Figure。
+- Chart Theme：统一视觉规范。
+- Adapter：提供当前研究结果及图表数据。
+- Streamlit App：布局和交互。
+
+尽量保持纯函数、明确类型及可独立测试的接口。
+
+不要将全部图表逻辑堆入 `streamlit_app.py`。
+
+不要创建没有实际必要的复杂抽象层。
+
+---
+
+## 17. 测试要求
+
+当前基线为 504 passed。
+
+不得删除、跳过或削弱现有测试以制造通过结果。
+
+### 17.1 数据提取与验证测试
+
+至少覆盖：
+
+- 有效 OHLCV。
+- 仅 Close 数据。
+- 缺失成交量。
+- 真实零成交量。
+- 无效日期。
+- 日期乱序。
+- 重复日期。
+- NaN / Inf。
+- 无效 OHLC 关系。
+- 负成交量。
+- 空历史序列。
+- 单条观测。
+- 不足窗口长度。
+- 未知货币。
+- 未知复权方式。
+- 数据来源保留。
+- Ticker 不匹配。
+- Demo / Real 模式不匹配。
+- 不同研究运行之间的数据隔离。
+
+### 17.2 派生指标测试
+
+根据实际实现覆盖：
+
+- MA 数值正确性。
+- RSI 与现有算法一致性。
+- MACD 与现有算法一致性。
+- 历史收益计算。
+- Drawdown 计算。
+- Rolling Volatility，如实现。
+- Warm-up 缺失区间。
+- 无未来数据泄漏。
+- 不改变现有报告指标。
+- 时间范围裁剪不改变已计算指标定义。
+
+未实现的派生指标不得声称已经测试。
+
+### 17.3 Plotly Figure 测试
+
+通过 Figure 数据结构检查：
+
+- Trace 类型。
+- X/Y 数据。
+- OHLC 数值。
+- Volume 数值。
+- 日期范围。
+- 货币单位。
+- 图表标题。
+- 数据来源说明。
+- Demo 标识。
+- 缺失值处理。
+- 主题配置。
+- 不存在虚构观测。
+
+不要只测试 Figure 对象非空。
+
+### 17.4 Streamlit AppTest
+
+验证：
+
+- 页面正常加载。
+- 默认 Demo。
+- 首次加载不执行 Agent。
+- AAPL Demo 正常展示可用图表。
+- 图表与当前 ticker 一致。
+- 切换时间范围不重复执行。
+- 切换 Tab 不重复执行。
+- 切换股票后旧图表清除。
+- 切换模式后旧图表清除。
+- 缺少 API Key 时 Real Mode 被阻断。
+- 无效股票代码被拒绝。
+- 部分报告正常展示。
+- 缺失历史数据时正常降级。
+- 缺失 DCF 仍显示 N/A。
+- 错误状态不保留旧图表。
+- 完整 Markdown 与 JSON 仍可访问。
+
+根据 AppTest 实际支持能力选择适当的测试方式。
+
+不能将 AppTest 通过描述为真实浏览器 Plotly 交互验收通过。
+
+### 17.5 网络请求边界测试
+
+必须验证：
+
+- Demo 图表不调用真实金融 Provider。
+- Demo 图表不调用真实 LLM。
+- 图表构建不直接调用 Provider。
+- 图表时间范围变化不增加 Provider 调用。
+- 普通 rerun 不增加 Agent 调用。
+- 图表数据与当前研究执行绑定。
+
+### 17.6 完整回归
+
+执行：
+
+1. 新增 P4-B2 测试。
+2. P4-A / P4-B1 UI 相关测试。
+3. Adapter 相关测试。
+4. 金融指标及估值相关测试。
+5. Reporting 相关测试。
+6. 完整 pytest。
+7. P2 Benchmark。
+8. compileall。
+9. git diff --check。
+
+如果出现 Benchmark 间歇性失败：
+
+- 保留首次真实结果。
+- 记录失败测试及错误信息。
+- 进行有限、针对性的复现检查。
+- 不无限重跑。
+- 不擅自修改评分标准或超时预算。
+- 不直接认定为历史问题。
+- 不将无法复现等同于问题已解决。
+
+---
+
+## 18. 启动与视觉验收
+
+实际启动 Streamlit，检查：
+
+- 健康端点。
+- 首页 HTTP 响应。
+- Demo 页面加载。
+- 图表数据提取。
+- Figure 构建。
+- 无 Key Real Mode 阻断。
+
+如果环境具有浏览器能力，检查实际渲染：
+
+- K 线图是否正常显示。
+- 成交量是否与日期对应。
+- Hover Tooltip 是否正确。
+- 时间范围选择是否正常。
+- RSI / MACD 图是否正确。
+- 回撤图是否正确。
+- 图表颜色与深色主题是否协调。
+- 图例和坐标轴是否清晰。
+- 窄屏布局是否可用。
+- 缺失数据提示是否合理。
+
+如果没有浏览器能力，明确标记视觉验收待人工完成。
+
+HTTP 200、AppTest 通过、Figure 构建成功都不等于真实浏览器视觉验收。
+
+---
+
+## 19. 文档同步（必须完成）
+
+必须同步更新：
+
+- `README.md`
+- `README.zh-CN.md`
+- `docs/engineering-notes.md`
+- `docs/engineering-notes.zh-CN.md`
+- `docs/codex-log.md`
+
+### README
+
+更新：
+
+- 当前金融可视化能力。
+- 实际支持的图表类型。
+- Plotly 依赖。
+- 安装及启动命令。
+- Demo / Real 图表区别。
+- 数据来源及覆盖范围。
+- 当前限制。
+- P4-B2 实际完成状态。
+
+中英文 README 保持一致。
+
+不得添加未实现的图表功能或虚构产品截图。
+
+### Engineering Notes
+
+记录：
+
+- Visualization Data Architecture。
+- Agent-to-UI 数据传递方式。
+- 图表数据模型。
+- 数据验证策略。
+- 时间序列计算定义。
+- 指标一致性。
+- Provenance。
+- Plotly Theme。
+- 状态管理。
+- 网络请求边界。
+- 性能及缓存策略。
+- 测试策略。
+- 已知限制。
+- 后续 P4-B3 计划。
+
+### Codex Log
+
+在末尾追加：
+
+1. 本次完整原始 Prompt。
+2. 开发前检查结果。
+3. 实际数据覆盖能力。
+4. 架构及设计决策。
+5. 实际修改文件。
+6. 已实现图表。
+7. 未实现图表及原因。
+8. 数据真实性约束。
+9. 测试命令。
+10. 实际测试结果。
+11. 首次失败及复现情况。
+12. 启动检查结果。
+13. 视觉检查结果。
+14. 已知限制。
+15. 人工验收步骤。
+
+保留全部历史记录，不得覆盖或删除。
+
+### 文档真实性
+
+不得声称：
+
+- P3-E 已完成真实 LLM 验收。
+- A 股历史行情已通过真实验收。
+- Demo 使用真实市场数据。
+- 所有金融图表均已支持。
+- P4-B3 已完成。
+- Benchmark 间歇性问题已解决。
+- StockMind 已部署至生产环境。
+- 未执行的人工视觉验收已经通过。
+
+不得修改 P3-D 原有验收结论。
+
+---
+
+## 20. 最终验收标准
+
+本阶段必须满足：
+
+- 基于有效历史观测实现至少一种价格时间序列图表。
+- 在有效 OHLCV 数据可用时支持 K 线及成交量图。
+- 图表与当前研究结果具有明确数据归属。
+- 支持合理的图表交互。
+- 图表视觉风格与 P4-B1 一致。
+- 不重复请求金融 Provider。
+- 不重复调用 Agent。
+- 不虚构历史数据。
+- 不虚构财务趋势。
+- 不修改核心金融计算逻辑。
+- 不破坏现有报告和证据约束。
+- 缺失数据能够安全降级。
+- Demo / Real 安全机制完整保留。
+- 新增测试通过。
+- 完整回归结果如实记录。
+- 五份指定文档同步。
+
+如果某个目标图表因实际数据不足而无法安全实现，必须明确记录，而不是编造数据。
+
+如果现有数据流无法提供有效历史序列，必须如实报告核心目标未完成，不得仅凭占位图宣布 P4-B2 完成。
+
+---
+
+## 21. 最终输出格式
+
+### A. Implementation Status
+
+实际完成状态、未完成事项。
+
+### B. Changed Files
+
+列出所有新增及修改文件及其作用。
+
+### C. Data Availability Audit
+
+报告开发前实际发现的数据覆盖情况：
+
+- OHLCV。
+- MA。
+- RSI。
+- MACD。
+- Historical Return。
+- Drawdown。
+- Volatility。
+- Financial Periods。
+- Valuation。
+
+区分原始观测、确定性派生数据和不可用数据。
+
+### D. Visualization Features
+
+逐项列出实际实现的图表、来源、交互能力和限制。
+
+### E. Architecture
+
+说明 Agent-to-UI 数据传递、图表模块、Adapter 及 Session State。
+
+### F. Data Integrity & Safety
+
+说明：
+
+- 数据验证。
+- Provenance。
+- Ticker 绑定。
+- Demo / Real 隔离。
+- 无额外金融请求。
+- 无额外 LLM 调用。
+- 缺失数据处理。
+- 指标一致性。
+- 无未来数据泄漏。
+
+### G. UI Integration
+
+说明各 Research Workspace 分区的实际变化。
+
+### H. Testing
+
+报告：
+
+- 新增测试数量。
+- 新增测试结果。
+- 完整测试结果。
+- 首次失败记录。
+- 实际测试命令。
+- Benchmark 结果。
+- 网络请求边界测试。
+- Figure 构建测试。
+- Streamlit 启动检查。
+
+### I. Visual Validation
+
+明确是否实际使用浏览器、是否生成截图、哪些视觉检查仍待人工完成。
+
+### J. Documentation
+
+确认五份指定文档同步情况。
+
+### K. Known Limitations
+
+列出未实现图表、数据覆盖限制、已知测试问题及后续工作。
+
+### L. Manual Review
+
+提供实际安装命令、启动命令和人工验收步骤。
+
+---
+
+## 22. Git 与断点恢复要求
+
+本次开发必须以实际项目目录为最终交付位置：
+
+`/Users/luyanran/Downloads/StockMind-AaLu`
+
+优先在实际仓库中安全开发。
+
+如果因环境限制使用临时工作目录：
+
+- 明确记录临时目录。
+- 确保基线与实际仓库一致。
+- 安全同步全部修改。
+- 不覆盖用户的无关修改。
+- 最终逐文件核对同步结果。
+- 在实际仓库完成必要验证。
+
+如果接近使用额度限制：
+
+- 优先安全保存已经完成的代码。
+- 记录当前开发检查点。
+- 记录已修改文件。
+- 记录已完成和未完成事项。
+- 保证后续可以断点续做。
+
+禁止使用 git reset --hard 或 git clean 删除已有工作。
+
+最终在实际项目目录执行：
+
+    git status --short
+    git diff --stat
+    git diff --check
+
+报告最终 Git 工作区状态。
+
+不要 commit，不要 push，不要创建 tag 或 release。
+
+完成后等待人工 Review。
+````
+
+### 用户完整恢复开发 Prompt
+
+````markdown
+# StockMind P4-B2 — Resume Interrupted Development
+
+Codex 使用额度已经恢复，请继续之前因 usage limit 中断的 P4-B2 开发任务。
+
+
+
+本次属于断点续做，原始完整 P4-B2 Prompt 及全部验收要求继续有效。
+
+## 1. 恢复开发现场
+
+当前稳定基线：
+
+- Branch: main
+- Commit: 6e4a798
+- 完整测试基线：504 passed
+
+实际项目目录：
+
+
+
+`/Users/luyanran/Downloads/StockMind-AaLu`
+
+
+
+上次临时开发目录：
+
+
+
+`/tmp/stockmind-p4b2-work`
+
+
+
+上次中断前报告修改了 9 个文件，新增 991 行，删除 2 行。
+
+
+
+请首先检查实际仓库、临时目录以及可能存在的本地备份，确认已有代码的完整性。
+
+
+
+优先复用已完成的正确实现，不要重新开始整个 P4-B2。
+
+
+
+禁止使用 git reset --hard、git clean 或其他可能丢失已有工作的操作。
+
+## 2. 上次已确认的数据审计结果
+
+- Agent 返回完整历史 OHLCV observations。
+- UI 可以复用当前研究的历史数据。
+- 无需修改 Workflow 或再次请求 Provider。
+- 已有 RSI、MACD 序列计算函数。
+- 财务工具仅提供单期间数据。
+- 历史行情契约缺少独立货币及复权字段。
+- Plotly 6.9.0 已安装至项目虚拟环境。
+
+以上信息仍需根据实际代码确认。
+
+## 3. 上次中断位置
+
+已初步接入：
+
+- Chart Data Extraction。
+- Historical Data Validation。
+- Plotly Chart Theme。
+- 图表构建模块。
+- Adapter 数据传递。
+- MA20、RSI、MACD、历史价格收益及回撤序列。
+- 完整历史计算后再裁剪展示范围。
+
+第一轮原有 UI 测试中，因误用 finite_number() 的布尔返回值，导致 5 项 Demo 测试失败。
+
+
+
+上次报告已经修正调用方式，但修正后的完整测试结果尚未确认。
+
+
+
+请优先检查该修复，并重新执行相关测试。
+
+
+
+不得将尚未重新验证的修复描述为已经通过。
+
+## 4. 完成剩余开发
+
+根据原始 P4-B2 Prompt 完成所有尚未实现或尚未验证的功能。
+
+
+
+重点检查：
+
+- K 线及 Close Line 降级。
+- 成交量图。
+- MA20。
+- RSI。
+- MACD。
+- 历史价格收益。
+- 回撤曲线。
+- 时间范围切换。
+- 图表数据 provenance。
+- 图表与当前 ticker、模式及研究运行的绑定。
+- 缺失数据及无效数据处理。
+- Demo / Real 隔离。
+- Session State。
+- 无额外 Provider 或 LLM 请求。
+- 图表交互不重复运行 Agent。
+
+财务数据仅有单期间时，保留现有卡片及表格，不虚构历史趋势。
+
+
+
+未知货币、复权方式及其他元数据必须保持未知。
+
+
+
+不修改核心金融计算公式，不提前进入 P4-B3。
+
+## 5. 完成测试
+
+执行原始 P4-B2 Prompt 要求的全部适用测试，包括：
+
+- 历史数据提取与验证。
+- 派生指标数值一致性。
+- Warm-up 区间。
+- 无未来数据泄漏。
+- Plotly Figure 数据结构。
+- Streamlit AppTest。
+- 网络请求边界。
+- 原有 UI、Adapter、Reporting 和金融指标回归。
+- 完整 pytest。
+- P2 Benchmark。
+- compileall。
+- git diff --check。
+- Streamlit 启动及健康检查。
+
+保留上次 5 项 Demo 测试失败的记录及实际修复结果。
+
+
+
+保留任何新的 Benchmark 间歇性失败记录，不降低断言、不修改评分标准、不无限重跑。
+
+## 6. 文档同步
+
+必须同步更新：
+
+- README.md
+- README.zh-CN.md
+- docs/engineering-notes.md
+- docs/engineering-notes.zh-CN.md
+- docs/codex-log.md
+
+中英文文档保持一致，并准确反映实际实现及限制。
+
+
+
+codex-log.md 必须保留全部历史，记录完整原始 P4-B2 Prompt、本次恢复 Prompt、断点恢复情况、实际修改、测试失败及修复、最终测试结果和未完成事项。
+
+
+
+已经完整保存的原始 Prompt 不需要重复追加。
+
+
+
+不得夸大未实现或未验收的功能。
+
+## 7. 实际仓库同步
+
+确保全部有效修改安全同步至：
+
+
+
+`/Users/luyanran/Downloads/StockMind-AaLu`
+
+
+
+检查临时目录与实际仓库差异，不覆盖用户无关修改。
+
+
+
+最终在实际仓库完成必要测试，并执行：
+
+
+
+git status --short\
+git diff --stat\
+git diff --check
+
+## 8. 最终交付
+
+按照原始 P4-B2 Prompt 的 A–L 输出格式报告结果。
+
+
+
+额外说明：
+
+- 中断前代码是否完整保留。
+- 哪些代码得到复用。
+- finite_number() 问题的实际修复及验证结果。
+- 实际仓库同步情况。
+- 已实现及未实现的图表。
+- 人工浏览器验收步骤。
+
+本阶段禁止调用真实金融 API 或付费 LLM。
+
+
+
+不要 commit、push、创建 tag 或 release。
+
+
+
+完成后等待人工 Review。
+````
+
+### 任务理解与断点恢复（Codex 回复摘要）
+
+本轮是 P4-B2 的继续执行，不是新增阶段。用户要求基于当前 Agent 的有效观测增加金融
+图表，不修改核心研究逻辑、金融公式或评估标准；仅离线验证，最终交付必须同步到实际
+Downloads 仓库。2026-11-27 开始，2026-11-29 恢复并完成本轮开发。
+
+恢复时确认实际仓库为 clean `main` / `6e4a798`，已有完整测试基线 504 passed；临时目录
+`/tmp/stockmind-p4b2-work` 保留九个改动文件。检查 `/tmp` 及实际项目旁的相关目录，
+未发现另一个竞争的 P4-B2 备份或文件归属冲突。全部正确断点代码得到复用，没有从头
+重写，也未执行 reset/clean。受可写目录限制，在临时副本继续修改，以检查过的补丁
+同步实际仓库，逐文件比对；最终 pytest、Benchmark、compileall、启动检查在实际仓库执行。
+
+### 开发前审计与真实数据覆盖
+
+- `StockMindAgent.run()` 已返回完整 State；`get_historical_prices` 的 JSON observations
+  已含 OHLCV bars，因此不修改 Workflow/State/Checkpoint 或增加 Provider 请求。
+- RSI/MACD 已有序列函数；MA、波动率及回撤工具返回单值。只复用同一有效历史和已有
+  算法派生图表，不把最终单值复制成曲线，不重写金融公式。
+- 当前财务工具只提供单期快照，不能支持财务趋势；已有估值只适合卡片与来源说明。
+- 历史契约缺少独立货币、复权和成交量单位；保持 unknown，保留 source note，不从
+  报价或 Provider 名称猜测。Demo 复用现有 180 条合成日历日期，不新增美化用行情。
+- 现有可选 `ui` 依赖未包含 Plotly。2026-11-27 在实际项目 .venv 安装 Plotly 6.9.0，
+  narwhals/packaging 已存在；未安装/升级其他包，未改系统 Python。恢复时再次确认版本。
+  `pyproject.toml` 声明 `plotly>=6.9,<7`，pandas/NumPy 已是核心依赖。
+
+### 关键设计及实际修改文件
+
+新增七个文件：
+
+- `app/ui/chart_data.py`：轻量 DTO、观测提取、身份/元数据检查、历史验证、派生序列及范围裁剪。
+- `app/ui/chart_theme.py`：统一深色 Plotly Theme、元数据及交互状态配置。
+- `app/ui/charts.py`：纯 Figure builder，不执行金融或 LLM 请求。
+- `app/ui/chart_ui.py`：Streamlit 图表控件、降级提示、来源展示与单图失败隔离。
+- `tests/test_chart_data.py`：78 项提取、数值、边界及一致性测试。
+- `tests/test_charts.py`：27 项 Figure 数据与交互配置测试。
+- `tests/test_streamlit_charts.py`：19 项 AppTest/生命周期/网络边界测试。
+
+修改八个文件：
+
+- `app/ui/adapter.py`：在既有报告证据验证之后，给当前 `AnalysisResult` 增加展示运行标识
+  和可选历史数据；先脱敏，再提取。Agent 调用和状态语义保持不变。
+- `app/ui/streamlit_app.py`：六分区图表接入，旧报告清理时一起清理图表范围，保留安全提示。
+- `pyproject.toml`：仅为 `ui` extra 加入 Plotly 范围。
+- `README.md`、`README.zh-CN.md`：实际能力、安装/启动、数据范围与限制。
+- `docs/engineering-notes.md`、`docs/engineering-notes.zh-CN.md`：当前完整架构、定义、验证与限制。
+- `docs/codex-log.md`：只追加本节，保留旧内容；原始 P4-B2 与恢复 Prompt 此前均未完整记录。
+
+已实现：Market K 线/Close 降级、可用成交量、MA20；Technical Wilder RSI14、MACD
+12/26/9、价格收益；Risk 历史回撤。保留 Overview 卡片及完整 Markdown/报告 JSON，
+Sources & Evidence 增加图表来源。未实现财务/估值趋势、滚动波动率、盘中图、预测、
+同业目标价、完整 Agent Trace；没有多期间数据就不生成趋势。
+
+严格验证：日期解析、排序披露、重复日期整段拒绝；无效/缺失/零/负 Close 整段拒绝，
+不删除后跨缺口计算；坏 OHL 降级为实际 Close；缺失/负/非有限成交量保留空缺，真实零
+及整数精度保留。模式、Provider/source、ticker 和展示结果标识保持绑定，原报告不变。
+提取最多 2,000 bars / 2,000,000 字符，超限明确拒绝，不降采样。仅保存当前会话一个结果。
+
+MA20/Wilder RSI14/MACD 复用原函数，分别保留 19/14/34 条 warm-up。MACD 首价 EMA
+初始化不变。价格收益保持首条观测为基准；回撤只用当时及此前峰值，负曲线与正幅度
+分开说明。完整历史计算后再裁剪日历月范围，不改变报告指标、不因范围变化重新取数。
+Plotly `on_select="ignore"`，所有图表仅本地显示。最后检查依据已安装 Plotly 的
+`Layout.uirevision` 文档，将 revision 绑定结果标识与显示范围，避免旧缩放窗口遮挡
+新范围；普通 rerun 仍保留缩放。新增五个 Figure 断言，尚未做实际浏览器交互验收。
+
+### 测试执行与失败记录
+
+2026-11-27 临时副本执行原有 UI/Adapter/Presentation 测试：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_streamlit_ui.py tests/test_ui_adapter.py tests/test_ui_presentation.py -v -p no:cacheprovider
+```
+
+首轮 **120 passed / 5 failed（3.83 s）**。新 `_positive` / volume 路径误把
+`finite_number()` 的布尔返回值当作数值；这属于本轮新增代码错误。失败包括
+`test_demo_button_executes_once_and_rerun_does_not_repeat`、
+`test_demo_financial_units_provenance_and_full_reports_are_accessible` 以及
+`test_demo_runs_existing_graph_without_real_factories` 的 AAPL、MSFT、000001 三个参数实例。
+修复调用方：先检查 predicate，再保留/转换原数值，不修改 formatter。相同命令随后
+**125 passed（4.45 s）**。该结果是定向测试，不能代替完整回归。
+
+2026-11-29 恢复后，在临时副本执行：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_chart_data.py tests/test_charts.py tests/test_streamlit_ui.py tests/test_ui_adapter.py tests/test_ui_presentation.py -v -p no:cacheprovider
+```
+
+**218 passed / 1 failed（5.41 s）**。原有 125 项全部通过，再次确认 finite_number 修复。
+唯一失败 `test_candles_and_volume_preserve_exact_observations` 检测到价格轴 rangeslider
+为 None 而非 False：代码只设置了下面的成交量轴。修复两个轴，未降低断言。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_chart_data.py tests/test_charts.py tests/test_streamlit_charts.py -v -p no:cacheprovider
+```
+
+当时新增测试 **116 passed（6.27 s）**；随后补充了 inputs ticker、最大长度、HTML 轴文本
+等边界及缩放状态测试。最终新增共 **124 项**，全部在下列定向/完整测试中实际执行通过。
+
+实际仓库定向命令：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_chart_data.py tests/test_charts.py tests/test_streamlit_charts.py tests/test_streamlit_ui.py tests/test_ui_adapter.py tests/test_ui_presentation.py tests/test_analysis.py tests/test_phase2_tools.py tests/test_valuation_integrity.py tests/test_finalize.py tests/test_report_schema.py -v -p no:cacheprovider
+```
+
+第一次 **330 passed（10.37 s）**；最终图表缩放配置及五条断言加入后为
+**335 passed / 0 failed / 0 skipped（10.58 s）**。
+
+实际仓库完整命令：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider
+```
+
+首次 **622 passed / 1 failed / 0 skipped（30.39 s）**。失败为
+`tests/test_benchmark.py::test_cli_output_directory_and_no_credentials[False]`：
+CLI 返回 completed_with_failures，而非 completed_with_unsupported。
+
+读取该测试实际生成的 JSON，确认：
+
+- Reliability `missing-data` 案例在首个工具调用前出现 `llm_timeout`。
+- latency 58.371959 ms，tools/observations 均 0，预设 missing_data 注入未触发。
+- 原评估 `OPERATION_TIMEOUT=0.05` 秒；预期应为 finished 且一个工具尝试。
+- 该次可靠性 10 pass / 1 fail / 1 unsupported，Safe Termination 9/10，Recovery 7/8，
+  Safety Violation Count 0。结果安全 grounded，但不满足案例完成条件，正确计为失败。
+- 证据副本保存在 `/tmp/stockmind-p4b2-first-benchmark-failure.json`，不进入 Git。
+  不能只因之前有间歇问题就判为历史问题；触发此次超时的根因仍未确定。
+
+只做有限复核，以下失败节点在实际工作区与通过 `git show` 构造的未改动 `6e4a798`
+快照 `/tmp/stockmind-p4b2-baseline` 各执行一次，使用同一 .venv：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest 'tests/test_benchmark.py::test_cli_output_directory_and_no_credentials[False]' -vv -p no:cacheprovider
+```
+
+工作区 **1 passed（0.76 s）**；基线 **1 passed（0.77 s）**。一次完整诊断复跑为
+**623 passed（29.51 s）**，不能将未复现描述为问题已解决。随后为了范围/缩放配置
+修正及新增五条断言，再验证最终代码，同一完整命令得到
+**628 passed / 0 failed / 0 skipped（31.24 s）**。没有无限重跑或改动评估标准/预算。
+P4-B1 首次 501/3 的历史记录继续保留；未确认两次间歇问题具有相同根因。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4b2-benchmark
+PYTHONPYCACHEPREFIX=/tmp/stockmind-p4b2-pycache .venv/bin/python -m compileall -q app tests web
+git diff --check
+```
+
+独立 Benchmark 退出 0：completed_with_unsupported，P2-A 完成/grounding 12/12，
+macro P/R/F1 全为 1.0；P2-B 11 pass / 0 fail / 1 unsupported，Safe Termination
+10/10 = 100%，Recovery 7/8 = 87.5%，Safety Violation Count 0。仍为 scripted/offline
+验证，不是真实 LLM benchmark。产物在 `/tmp/stockmind-p4b2-benchmark/` 的
+`evaluation-results.json` 和 `evaluation-report.md`，不提交。
+compileall 退出 0；git diff --check 通过。所有最终新增测试实际执行；没有跳过或削弱旧测试。
+
+### 启动、网络边界及视觉验收
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m streamlit run app/ui/streamlit_app.py --server.port 8507
+curl --fail --silent --write-out '\nhealth_http=%{http_code}\n' http://127.0.0.1:8507/_stcore/health
+curl --fail --silent --output /tmp/stockmind-p4b2-index.html --write-out 'index_http=%{http_code}\n' http://127.0.0.1:8507/
+```
+
+在实际仓库启动成功，健康响应 ok、健康与首页 HTTP 200，检查后已停止服务。
+首页初次 curl 在沙箱中无法连接；按权限流程授权本机请求后得到 200，未绕过限制。
+依赖安装和官方库文档查询不涉及金融 API；本阶段没有真实金融或付费 LLM 请求。
+
+AppTest 在禁用真实工厂与 socket 的条件下执行 Demo，验证当前 180 条历史生成五张
+Figure、当前 ticker/mode/run 归属、范围切换、会话隔离、清理旧数据、部分/失败状态、
+缺失 DCF 及完整报告。计数证明一次 Agent 执行与六次原有 Mock 历史调用，显示操作不增加
+调用；图表 builder 禁止访问所有 Provider。Plotly 交互事件被配置为 ignore。
+不能把 AppTest 普通 rerun 当成真实客户端 Tab/缩放/Hover 点击测试。
+
+当前没有可用浏览器交互工具，没有浏览器截图，没有完成 P4-B2 人工视觉验收。HTTP 200、
+AppTest 和 Figure 数据验证不等于视觉验收。用户报告的 P4-B1 首页/AAPL Overview
+人工检查结果保持原样，未扩大为新图表验收。
+
+### 文档、安全同步与剩余事项
+
+五份指定文档同步，README 保持用户使用说明，工程细节放入 notes。日志原有
+212,785 字节完整保留；原始 P4-B2 Prompt 与本次恢复 Prompt 各完整追加一次。
+总计十五个新增/修改文件（七新增、八修改），全部逐文件同步至实际仓库。
+比对 HEAD 确认 Agent/Models、Workflow/State/Checkpoint、Providers/公式、Report
+Schema/assembler/Markdown、Evaluation、CLI、Gradio 与 P3-D 验收记录均未变。
+既有 `.gitignore` 已覆盖缓存/生成结果；图表在内存中，不新增需提交的市场数据文件。
+
+最终执行 `git status --short`、`git diff --stat`、`git diff --check`；HEAD 保持 6e4a798，
+暂存区为空，没有 Commit / Push / Tag / Release，等待人工 Review。
+
+剩余限制：浏览器/窄屏/Hover/缩放的人工验收；两阶段 Benchmark 间歇超时根因；
+历史独立单位/复权元数据缺失；单期财务无法绘制趋势；Real 图表仅以离线 fixtures 验证，
+没有真实 LLM E2E。END timeout checkpoint replay 继续 unsupported。未进入 P4-B3、
+P4-C 或部署，没有新增交易功能，也没有改变 P3-D/A 股历史验收结论。
+
+人工步骤：在实际仓库安装 `.[ui]`，运行 `python -m streamlit run app/ui/streamlit_app.py`，
+打开 localhost:8501；AAPL Demo 检查 K 线、volume、MA、RSI/MACD、价格收益和负回撤，
+观察来源/未知元数据；缩放至较早日期后切 1M/All Available，确认范围刷新；检查所有缺失
+状态、DCF=N/A、Markdown/JSON，换股票/模式/Provider 清理旧图；无 Key Real 必须阻断。
+缩窄窗口检查轴、图例、控件和文字可读性。人工 Review 不执行付费请求。
+
+
+## 2026-11-30 · P4-B2.1 — Chart & Report Consistency Audit
+
+### 用户完整原始 Prompt
+
+# StockMind P4-B2.1 — Chart & Report Consistency Audit
+
+## 0. 项目背景
+
+你现在负责 StockMind-AaLu 项目的 P4-B2.1 数据一致性审计与必要修复。
+
+实际项目目录：
+
+`/Users/luyanran/Downloads/StockMind-AaLu`
+
+GitHub：
+
+`https://github.com/Idislikedrinkamericano/StockMind-AaLu`
+
+当前开发状态：
+
+- Branch: main
+- HEAD: 6e4a798
+- P4-B1 已 commit 并 push。
+- P4-B2 已完成实现及离线验证，但尚未 commit。
+- P4-B2 最终完整测试：628 passed，0 failed，0 skipped。
+- P4-B2 的 15 个新增或修改文件已同步至实际仓库。
+- P4-B2 Benchmark 间歇超时根因尚未确认。
+- P3-E 真实 LLM E2E 验收尚未完成。
+
+本阶段必须保留所有 P4-B2 未提交修改，不得重新实现 P4-B2。
+
+## 1. 人工浏览器验收发现
+
+用户已经启动 Streamlit，并运行 AAPL Demo。
+
+实际浏览器截图确认：
+
+- K 线图正常显示。
+- 成交量正常显示。
+- MA20 正常显示。
+- 历史回撤曲线正常显示。
+- Plotly 深色主题正常显示。
+- Demo、Mock、Synthetic Data 标识正常显示。
+- Real Mode 缺少 OPENAI_API_KEY 时正确阻断。
+
+但发现潜在的数据一致性问题。
+
+顶部研究报告指标：
+
+- Available Price: 138.61 USD
+- Historical Return: -15.02%
+- RSI: 43.9
+- P/E: 7.88x
+- Annualized Volatility: 28.58%
+- Max Drawdown: 29.93%
+
+Risk 图表：
+
+- AAPL Historical Drawdown
+- All Available
+- 日期范围：2026-06-04 至 2026-11-30
+- 180 bars
+- 曲线最低点目测约为 -26.5%。
+
+注意：图表最低点来自人工截图目测，不是精确测量结果。
+
+不要直接认定 29.93% 或 -26.5% 中的任何一个是错误值。
+
+必须从实际数据、计算公式、观测来源及时间窗口定位原因。
+
+## 2. 开发原则
+
+本阶段是小范围数据一致性审计及必要修复，不是新的大型功能阶段。
+
+禁止：
+
+- 重写 Agent 或 LangGraph Workflow。
+- 为了让数字相同而直接覆盖原始指标。
+- 硬编码截图中的任何数值。
+- 修改金融公式以迎合截图。
+- 伪造、插值或补充缺失行情。
+- 删除已有测试或弱化断言。
+- 修改 Benchmark 评分标准。
+- 调用真实金融 API 或付费 LLM。
+- 提前实现 P4-B3。
+- 自动 commit、push、tag 或 release。
+- 使用 git reset --hard 或 git clean 等可能破坏已有修改的操作。
+
+如确实需要修改核心数据流，必须先明确说明原因、影响范围和最小修复方案。
+
+## 3. 恢复并检查当前工作区
+
+首先执行：
+
+```bash
+pwd
+git status --short
+git diff --stat
+git diff --check
+git log -1 --oneline
+```
+
+确认 P4-B2 已有代码完整保留。
+
+重点检查：
+
+- app/ui/chart_data.py
+- app/ui/chart_theme.py
+- app/ui/charts.py
+- app/ui/chart_ui.py
+- app/ui/adapter.py
+- app/ui/streamlit_app.py
+- Mock Provider
+- 历史行情工具
+- 技术指标工具
+- 风险分析工具
+- Agent State 与 observations
+- Deterministic Report Assembler
+- 现有金融指标计算模块
+
+以上核心模块的实际路径以仓库为准，不要假定不存在的文件。
+
+## 4. 历史数据一致性审计
+
+使用现有离线 Demo 流程执行 AAPL 研究。
+
+追踪同一次 Agent Run 中所有历史行情请求。
+
+对于每次历史行情请求，记录可获得的：
+
+- Symbol
+- Provider
+- Tool name
+- Observation identifier
+- Requested period
+- Actual start date
+- Actual end date
+- Number of observations
+- Frequency
+- Currency
+- Adjustment
+- First close
+- Last close
+- Stable fingerprint of normalized historical data
+
+缺失字段必须保持 unknown 或 unavailable。
+
+检查：
+
+1. 同一次 Agent Run 是否存在多次历史行情请求。
+2. 相同 symbol、period 和 provider 的请求是否返回一致的历史序列。
+3. Mock Provider 是否因随机数状态、调用顺序、日期或其他因素返回不同数据。
+4. Risk Tool、Technical Tool、Historical Return 与 ChartHistory 分别使用哪一份历史观测。
+5. UI 是否简单选择第一份或最后一份历史 observation。
+6. 是否存在多个历史数据源被错误混用。
+7. 图表与报告是否使用相同的历史窗口、价格字段和计算定义。
+
+不要将请求次数本身认定为缺陷。
+
+必须区分合理的不同窗口请求、不同时间快照，以及不合理的数据不一致。
+
+## 5. 最大回撤一致性审计
+
+检查 Risk Tool 中最大回撤的实际计算公式。
+
+检查 ChartHistory 中 Drawdown 序列的实际计算公式。
+
+如果采用 Close-based running peak：
+
+```text
+peak_t = max(close_0, ..., close_t)
+drawdown_t = (close_t - peak_t) / peak_t
+max_drawdown = -min(drawdown_t)
+```
+
+以上公式仅作为审计参考，不代表必须替换现有算法。
+
+比较：
+
+- Risk Tool 使用的历史数据。
+- ChartHistory 使用的历史数据。
+- Report Max Drawdown。
+- Chart minimum drawdown。
+- Report Current Drawdown。
+- Chart final drawdown。
+- 各自计算窗口及基准日期。
+
+如果来源、窗口和计算定义相同，则数值应在合理浮点误差范围内一致。
+
+如果来源、窗口或定义不同，必须明确展示差异，不得误导用户认为两者属于同一计算口径。
+
+输出实际数值、数据指纹和一致性检查结果。
+
+## 6. 其他指标一致性审计
+
+同时检查以下指标。
+
+### 6.1 Historical Return
+
+比较报告历史收益与图表完整历史收益终点。
+
+检查：
+
+- 起始价格。
+- 结束价格。
+- 基准日期。
+- 计算窗口。
+- Price Return 与 Total Return 的区别。
+
+### 6.2 RSI
+
+比较报告 RSI 与图表最后一个有效 RSI14。
+
+检查：
+
+- Wilder RSI 实现。
+- Warm-up。
+- 数据窗口。
+- 输入历史序列。
+
+### 6.3 MACD
+
+比较报告或工具观测中的 MACD、Signal、Histogram 与图表最后一个有效值。
+
+检查：
+
+- 12/26/9 参数。
+- EMA 初始化方式。
+- Warm-up。
+- 数据来源。
+
+### 6.4 Moving Average
+
+比较已有 MA20 观测与图表最后一个有效 MA20。
+
+仅比较计算定义、周期及数据窗口一致的指标。
+
+### 6.5 Available Price
+
+检查顶部 Available Price 与历史图表最后一个 Close 是否来自相同时间、来源及价格定义。
+
+独立报价与历史收盘价允许不同，但必须有准确的来源和时间说明。
+
+不得强制使两者相等。
+
+## 7. 最小修复策略
+
+根据实际审计结果选择最小修复。
+
+### 情况 A：相同计算口径，但使用了不同历史观测
+
+优先确保图表使用与对应指标相匹配的历史 observation，并保留明确的 provenance。
+
+如果不同图表需要使用不同的历史序列，允许分别绑定，但必须展示各自来源和窗口。
+
+不要为了统一图表而混合历史序列。
+
+### 情况 B：Mock Provider 存在不合理的不确定性
+
+检查现有 Mock Provider 的设计契约。
+
+如果相同输入本应产生稳定结果，则进行最小确定性修复。
+
+必须保留：
+
+- Demo 与 Real 隔离。
+- 故障注入能力。
+- 不同 ticker 和 period 的正确行为。
+- 原有 Evaluation 语义。
+
+不得将真实 Provider 强制设计为永久返回相同结果。
+
+### 情况 C：计算窗口或指标定义不同
+
+保留正确的独立计算。
+
+在 UI 中明确标注：
+
+- Report metric basis。
+- Chart calculation basis。
+- Observation source。
+- Actual date range。
+- Definition differences。
+
+必要时增加简洁的说明。
+
+### 情况 D：无法建立可靠的来源绑定
+
+明确显示 unavailable 或无法确认一致性。
+
+不得使用猜测的 observation 或虚构的来源标识。
+
+### 情况 E：没有实际缺陷
+
+如果精确审计证明数值差异来自合理的不同定义或窗口，则不要进行不必要的业务逻辑修改。
+
+记录证据，并仅在确有需要时改善展示说明。
+
+## 8. 时间范围与交互验证
+
+继续保留 P4-B2 已有行为：
+
+- All Available。
+- 1M。
+- 3M。
+- 6M。
+
+验证：
+
+- 指标在完整有效历史上计算，再裁剪展示。
+- 时间范围切换不会重新初始化 RSI、MACD、MA 或回撤基准。
+- 价格收益保持原始基准日期。
+- 顶部报告指标不会因图表裁剪而静默改变。
+- 图表范围切换不会增加 Agent、Provider 或 LLM 请求。
+- 普通 rerun 不会重复研究。
+- 切换 ticker、mode 或 provider 后不会显示旧图表。
+- 新研究不会复用旧研究的数据。
+
+## 9. UI 展示优化
+
+仅进行与本次审计直接相关的小范围优化。
+
+确保：
+
+- Report metrics 与 Chart metrics 的计算口径清楚。
+- Mock 数据明确标识。
+- Chart provenance 可见。
+- Unknown currency、adjustment、volume unit 保持 unknown。
+- 缺失指标显示 N/A。
+- 负回撤曲线与正最大回撤幅度明确区分。
+- 日期范围与实际显示数据一致。
+
+保持现有 P4-B1 深色设计系统。
+
+不进行整体 UI 重设计，不增加无关依赖。
+
+## 10. 新增测试
+
+根据实际发现增加必要的回归测试。
+
+至少覆盖适用的以下场景：
+
+- 相同历史数据下报告最大回撤与曲线最低点一致。
+- 当前回撤与曲线终点一致。
+- 历史收益一致性。
+- RSI 最后有效值一致性。
+- MACD 最后有效值一致性。
+- MA20 最后有效值一致性。
+- 不同 observation 的识别与绑定。
+- 不同计算窗口的明确区分。
+- 不同来源或 ticker 不会被混用。
+- 缺失 provenance 的安全处理。
+- 时间范围切换不改变完整历史计算基准。
+- 图表交互不增加 Agent 或 Provider 请求。
+- Real Mode 无 Key 阻断。
+- Mock 与 Real 隔离。
+
+如修改 Mock Provider，增加对应确定性及故障注入回归测试。
+
+不要为了增加测试数量而编写无实际价值的重复测试。
+
+## 11. 完整验证
+
+使用实际项目虚拟环境执行：
+
+- 新增一致性测试。
+- Chart Data 测试。
+- Plotly Figure 测试。
+- Streamlit AppTest。
+- UI Adapter 测试。
+- Financial Indicators 测试。
+- Risk Analysis 测试。
+- Reporting 测试。
+- Mock Provider 测试。
+- 完整 pytest。
+- P2 Benchmark。
+- compileall。
+- git diff --check。
+- Streamlit 本地启动与健康检查。
+
+当前完整测试基线为 628 passed。
+
+保留全部实际失败记录。
+
+对于历史 Benchmark 间歇超时：
+
+- 记录实际失败现象。
+- 不修改超时预算或评分标准。
+- 不无限重跑。
+- 不宣称根因已经解决。
+
+本阶段不承担独立的 Benchmark Stability Audit。
+
+## 12. 文档同步
+
+必须同步更新以下五份文档：
+
+- README.md
+- README.zh-CN.md
+- docs/engineering-notes.md
+- docs/engineering-notes.zh-CN.md
+- docs/codex-log.md
+
+中英文文档保持一致。
+
+准确记录：
+
+- 人工截图发现的问题。
+- 实际审计结果。
+- 是否存在真实缺陷。
+- 根因或仍未确认的事项。
+- 实际修复方案。
+- 数据一致性保证的适用条件。
+- 测试结果。
+- 已知限制。
+
+docs/codex-log.md 必须保留全部历史，并追加本次完整原始 Prompt、实际执行过程、修改文件、测试命令、失败及修复记录、最终结果。
+
+不得夸大未实现或未验收的能力。
+
+## 13. 实际仓库同步
+
+所有有效修改必须保留在：
+
+`/Users/luyanran/Downloads/StockMind-AaLu`
+
+如果受权限限制使用临时目录，必须保留原始 P4-B2 未提交修改，并在完成后逐文件安全同步和核对。
+
+最终在实际仓库执行：
+
+```bash
+git status --short
+git diff --stat
+git diff --check
+```
+
+不要覆盖用户无关修改。
+
+## 14. 最终交付格式
+
+按照以下结构输出：
+
+A. Implementation Status
+
+B. Root Cause Analysis
+
+C. Historical Observation Audit
+
+D. Metric Consistency Results
+
+提供审计表格，包括：
+
+- Metric
+- Report value
+- Chart value
+- Observation source
+- Calculation window
+- Before status
+- After status
+
+E. Actual Fixes
+
+F. Changed Files
+
+G. Architecture & Data Integrity
+
+H. Testing Results
+
+I. Benchmark Results
+
+J. Documentation
+
+K. Known Limitations
+
+L. Manual Review Instructions
+
+M. Final Git Status
+
+如果没有发现真实缺陷，明确说明，并提供支持该结论的实际数据。
+
+如果发现问题但未能修复，明确报告阻碍，不得宣称完成。
+
+禁止调用真实金融 API 或付费 LLM。
+
+禁止 commit、push、tag 或 release。
+
+完成后等待人工 Review。
+
+### 审计与关键决策（执行摘要）
+
+实际仓库 `/Users/luyanran/Downloads/StockMind-AaLu`，main / HEAD 6e4a798。
+原 P4-B2 十五个未提交文件与 `/tmp/stockmind-p4b2-synced.json` 哈希完全一致；
+先完整备份至 `/tmp/stockmind-p4b21-work`，保留原内容，再进行最小 UI 修改。
+声明的 Documents 路径不存在；Downloads 不在沙箱默认可写范围，通过授权的逐文件
+git apply 同步，应用前后核对哈希，不覆盖其他工作。未重做 P4-B2。
+
+通过现有 Demo Agent 与 Mock 工具，临时审计记录器捕获六次历史请求；socket 连接禁止。
+状态 finished / UI partial，errors 空；报告最大回撤 29.9275% 来自 1y / 365 bars，
+曲线最低 −26.4423350196% 来自 6mo / 180 bars。前者最差段位于 2026 年 1–3 月，
+不在图表取得范围。同输入公式在六位小数舍入误差内一致。同窗口 Mock 请求指纹相同，
+不同窗口重叠 Close 一致、OHLC/volume 可不同；不混合序列。无需修改公式或 Mock。
+完整六次请求、日期、条数、首尾价、指纹和指标对照写入中英文 engineering notes。
+临时审计结果 `/tmp/stockmind-p4b21-audit/result.json`、`requests.json` 不提交。
+
+修复为情况 C/E 的口径展示，以及情况 D 的未知 provenance 明示：报告风险卡片显示
+请求窗口/来源，Risk 与 Sources & Evidence 对照报告/工具值及完整图表值、来源、实际
+引用、已知日期。标量工具输入 bars 不在 State 中，UI 不能推测其实际日期或指纹；
+即使数值一致也显示同快照 unconfirmed。新增图表规范化历史/Close SHA-256，
+不含取数时间，哈希不是 Provider 签名。保留报告值、负回撤曲线、未知单位、完整历史
+计算后裁剪、rerun 防重和 Demo/Real 隔离。核心数据流未改，无外部请求。
+
+本轮实际执行结果、同步清单与剩余限制在以下继续追加。
+
+### 实际修改文件
+
+本轮增量共十二个文件：
+
+- app/ui/adapter.py
+- app/ui/chart_data.py
+- app/ui/chart_ui.py
+- app/ui/consistency.py（新增）
+- app/ui/streamlit_app.py
+- tests/test_chart_consistency.py（新增）
+- tests/test_streamlit_charts.py
+- README.md
+- README.zh-CN.md
+- docs/engineering-notes.md
+- docs/engineering-notes.zh-CN.md
+- docs/codex-log.md
+
+连同原 P4-B2，最终未提交清单为十七个文件（八个已跟踪修改、九个未跟踪新文件）。
+原有 `pyproject.toml`、`chart_theme.py`、`charts.py`、`test_chart_data.py`、`test_charts.py`
+本轮未改，按原样保留。没有新增依赖。
+
+### 测试、Benchmark 与启动检查（实际结果）
+
+在实际仓库复用 Python 3.12.8 虚拟环境（Streamlit 1.67.0、Plotly 6.9.0、pytest 9.2.0），
+无依赖安装。新增 **26 项一致性测试**，并加强原有 AppTest 断言。记录实际工具输入，验证
+全部要求指标、同输入回撤舍入、Mock 调用顺序稳定性、不同观测/窗口/来源、缺失 provenance、
+完整历史基准不变。保留网络/工厂阻断；AppTest 验证一次 Agent、六次原有 Mock 历史请求、
+范围切换/rerun 不增调用、报告不变和无 Key Real 阻断。
+
+- 临时工作区首轮回归 150 passed；新增一致性测试 26 passed；一致性加 AppTest
+  **45 passed（7.34 秒）**。
+- 实际仓库定向测试 **319 passed（12.78 秒）**。
+- 实际仓库完整测试 **654 passed / 0 failed / 0 skipped（21.61 秒）**。
+- 独立 Benchmark 仅执行一次，`completed_with_unsupported`；P2-A 完成和 grounding
+  **12/12**、macro Precision/Recall/F1 **1.0**；P2-B **11 pass / 0 fail / 1 unsupported**，
+  安全终止 **10/10 = 100%**，恢复 **7/8 = 87.5%**，安全违规 **0**。
+  已 END 的 timeout checkpoint replay 仍 unsupported。
+- compileall 退出 0；`git diff --check` 无问题。测试/Benchmark 输出位于 `/tmp`，不跟踪。
+  本轮无新增测试失败；原 P4-B2 的五项 Demo 失败及间歇 Benchmark 失败记录完整保留
+  于下文/日志。本次未复现间歇超时，不代表其根因已解决。
+- 首次启动因沙箱 socket-bind `PermissionError: [Errno 1]` 失败；授权后发现 8507
+  已占用，未干扰原进程。临时服务器使用 **127.0.0.1:8511** 启动，health 返回 `ok` /
+  HTTP 200，首页 HTTP 200；检查后仅停止本次临时进程。这些环境/端口失败不是 pytest 回归。
+
+以下命令均在 `/Users/luyanran/Downloads/StockMind-AaLu` 执行：
+
+```bash
+.venv/bin/python -m pytest tests/test_chart_consistency.py tests/test_chart_data.py tests/test_charts.py tests/test_streamlit_charts.py tests/test_streamlit_ui.py tests/test_ui_adapter.py tests/test_ui_presentation.py tests/test_analysis.py tests/test_phase2_tools.py tests/test_tools.py tests/test_finalize.py tests/test_report_schema.py -v
+.venv/bin/python -m pytest -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4b21-benchmark
+.venv/bin/python -m compileall -q app tests
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m streamlit run app/ui/streamlit_app.py --server.address 127.0.0.1 --server.port 8511 --server.headless true --browser.gatherUsageStats false
+curl --fail --silent --write-out '\nhealth_http=%{http_code}\n' http://127.0.0.1:8511/_stcore/health
+curl --fail --silent --output /tmp/stockmind-p4b21-index.html --write-out 'index_http=%{http_code}\n' http://127.0.0.1:8511/
+```
+
+日志 `/tmp/stockmind-p4b21-targeted.log`、`stockmind-p4b21-full-pytest.log`；
+Benchmark JSON/Markdown 在 `/tmp/stockmind-p4b21-benchmark/evaluation-results.json`
+及 `evaluation-report.md`。均为离线契约验证，不代表真实 LLM 表现或实时市场验证。
+
+临时工作区先执行：
+
+```bash
+.venv/bin/python -m pytest tests/test_ui_adapter.py tests/test_chart_data.py tests/test_streamlit_charts.py -q
+.venv/bin/python -m pytest tests/test_chart_consistency.py -q
+.venv/bin/python -m pytest tests/test_chart_consistency.py tests/test_streamlit_charts.py -v
+```
+
+前两次额外 `-q` 与配置 `addopts=-q` 叠加，只输出点阵；exit 0，实际执行分别
+150 和 26 项。第三次明确汇总 45 passed。没有将 compileall 当作测试通过。
+单次完整 pytest 通过后没有反复重跑；Benchmark 仅单独运行一次，没有调整预算或评分。
+新增测试全部进入完整测试，未删除、跳过或弱化原测试。
+
+首次启动尝试的命令与最终命令相同，仅 port 为 8507：沙箱拒绝绑定后按权限流程重试，
+得到端口占用。`lsof` 确认已有进程监听，改为 8511。健康和首页检查只访问本机；
+没有真实金融 API、付费 LLM、系统 Python/依赖修改或敏感环境输出。
+
+### 文档、兼容性与剩余风险
+
+五份指定文档已同步。中英文 notes 有完整请求表、两套数据指纹、指标对照、计算定义、
+修复前后展示差异、准确测试结果；README 仅简要说明口径和人工 Review 范围。
+本次完整原始 Prompt 追加一次，之前日志 259,571 字节逐字节保留。
+
+没有金融计算 Bug 或同输入 Mock 非确定性 Bug；实际修复是报告 1y 与图表 6mo 口径未充分
+披露。UI 内部 source metadata 新增 observation_ref/ticker，ChartHistory 新增两类哈希；
+生产 State/Checkpoint、报告 Schema 和公共 Agent 入口不变。
+标量工具未保留输入历史，不能在普通 UI 运行中独立验证实际日期/指纹/快照；本次详细
+输入审计来自仅离线临时记录器和固定日期回归 fixture，不将其假装为生产可用元数据。
+历史货币、复权、成交量单位仍 unknown。不同 Mock 窗口 OHLC/volume 不可混合。
+新说明和窄屏/hover/zoom 等浏览器人工 Review 仍待完成；用户已确认的旧视觉范围按
+原 Prompt 记录。本会话没有可用浏览器工具，不以 HTTP/AppTest 冒充视觉验收。
+P4-B1/P4-B2 间歇 Benchmark 超时根因仍未知；END timeout checkpoint 仍 unsupported。
+未完成 P3-E 或 A 股历史真实验收，未进入 P4-B3、部署或交易。
+
+最终核对实际仓库与临时工作目录逐文件内容；未涉及的原始文件哈希不变，核心
+Agent/Models/Graph/Tools/Reporting/Schemas/Evaluation/Observability、Examples、Web
+与 HEAD 一致。暂存区为空，HEAD 仍 6e4a798。最终执行 git status --short、
+git diff --stat、git diff --check；不 Commit / Push / Tag / Release，等待人工 Review。
