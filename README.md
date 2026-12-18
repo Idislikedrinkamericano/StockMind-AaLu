@@ -214,13 +214,24 @@ Review model and limits in **Advanced Settings** in the collapsible sidebar,
 then confirm potential charges **for each run** and click
 the button. Missing configuration blocks execution; there is no Mock fallback.
 
-The workspace has Overview, Market, Technical, Financials & Valuation, Risk and
-Sources & Evidence tabs. Cards show observed price, historical return, RSI, P/E,
+The workspace has Overview, Market, Technical, Financials & Valuation, Risk,
+Sources & Evidence and **Agent Execution** tabs. Cards show observed price, historical return, RSI, P/E,
 volatility and drawdown; financial amounts use K/M/B/T, without guessing their
 currency. Full Markdown and JSON are separate expanders. Retrieval time is separate
 from market `as_of`; known instants display UTC and missing values stay `N/A`. Results are session-local; edits clear the previous
 report, and ordinary reruns do not resubmit. Rate limits, timeouts and partial data
 remain visible.
+
+**Agent Execution:** after a run, inspect its measured duration, separate Agent/report
+statuses, actual execution timeline and individual tool attempts. Sources & Evidence
+links report fields to assembler-selected observations and execution IDs, and shows
+historical input provenance. Tool success does not guarantee valid evidence; a
+finished Agent can return a partial report. Retries, unavailable results, rejection,
+rate limits and timeout categories remain distinct. Provider request counts and
+unrecorded token/cost data stay N/A. Records are sanitized, bounded and session-local;
+truncation is disclosed. Expanding inspectors or switching tabs/ranges sends no
+requests. This is **post-run**, not streaming monitoring. See
+[observability design and limits](docs/engineering-notes.md#agent-observability--evidence-chain-p4-b3).
 
 **Financial charts:** Market shows observed OHLC candles (Close lines when OHLC is
 incomplete), available volume and MA20; Technical shows Wilder RSI14, MACD 12/26/9
@@ -229,9 +240,10 @@ controls filter already-acquired observations, with actual dates and insufficien
 coverage disclosed. Indicators use the full acquired history before filtering;
 they can differ from report metrics requested over another window. Risk and
 Sources & Evidence show each metric’s requested window and observation reference,
-chart dates and data fingerprints. Scalar tools do not retain their input bars:
-matching numbers alone cannot confirm the same snapshot. Unknown input dates
-remain unavailable; positive drawdown magnitudes are distinct from the negative
+chart dates and data fingerprints. New scalar observations retain actual input
+dates and scoped hashes, without copying bars. Matching execution-linked Close
+fingerprints can confirm the calculation input; matching numbers alone cannot.
+Legacy or incomplete provenance remains unconfirmed; positive drawdown magnitudes are distinct from the negative
 curve. No extra Agent, LLM or Provider calls occur when changing the display range.
 
 The `ui` extra includes `plotly>=6.9,<7` (6.9.0 tested). Demo charts use existing
@@ -243,10 +255,10 @@ are unavailable; single-period cards and missing DCF remain unchanged. Date-only
 history is supported, with a 2,000-bar limit and no resampling. Invalid or missing
 history produces an unavailable message, not a fabricated chart.
 
-No live LLM UI acceptance, live Agent trace, deployment or production multi-user
+No live LLM UI acceptance, streaming Agent trace, deployment or production multi-user
 support is claimed. User review confirmed the AAPL Demo candles, volume, MA20,
-drawdown, dark theme, Mock labels and missing-key Real block. The new metric-basis
-disclosures and remaining browser interactions still need manual review. See
+drawdown, dark theme, Mock labels and missing-key Real block. The P4-B3 execution/evidence views and remaining browser interactions still need
+manual review. See
 [the consistency audit](docs/engineering-notes.md#chart--report-consistency-audit-p4-b21)
 and [chart architecture](docs/engineering-notes.md#financial-visualization-p4-b2),
 including unresolved intermittent Benchmark timeouts.

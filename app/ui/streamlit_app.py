@@ -13,7 +13,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.ui import adapter, components as c, formatting as f
-from app.ui import chart_ui
+from app.ui import chart_ui, trace_ui
 from app.ui.consistency import metric_basis
 from app.ui.theme import stylesheet
 
@@ -67,6 +67,8 @@ def render_result(result):
     for message in result.messages:
         st.warning(message)
     if not result.report:
+        with st.tabs(["Agent Execution"])[0]:
+            trace_ui.render(result)
         return
     if result.status not in {"success", "partial"}:
         st.caption("This safe report belongs to an incomplete run. It is not a successful analysis.")
@@ -84,8 +86,8 @@ def render_result(result):
     history = chart_ui.current_history(result)
     chart_view = chart_ui.controls(history)
     with st.container(key="terminal_workspace"):
-        overview, market, technical, financial, risks, evidence = st.tabs([
-            "Overview", "Market", "Technical", "Financials & Valuation", "Risk", "Sources & Evidence"])
+        overview, market, technical, financial, risks, evidence, execution = st.tabs([
+            "Overview", "Market", "Technical", "Financials & Valuation", "Risk", "Sources & Evidence", "Agent Execution"])
         with overview:
             st.subheader("Research Summary")
             show_text(report.get("summary"))
@@ -178,7 +180,10 @@ def render_result(result):
             html(c.bullet_list(report.get("bear_case")))
             st.markdown("#### Uncertainties")
             html(c.bullet_list(report.get("uncertainty")))
+        with execution:
+            trace_ui.render(result)
         with evidence:
+            trace_ui.evidence(result)
             chart_ui.evidence(history)
             chart_ui.consistency(result, history)
             if result.sources:
@@ -258,6 +263,8 @@ def main():
             st.caption("Real Mode sends external requests and may incur LLM charges. Review model and limits in Advanced Settings (sidebar).")
             confirmed = st.checkbox("I confirm real requests and potential LLM charges for this run.", key="confirmation", disabled=busy)
             blocked = bool(reasons) or not confirmed
+            if blocked:
+                st.info("Preflight blocked — no Agent run has started for this request.")
         with action_col:
             st.button("Run Research", type="primary", on_click=queue_submission, disabled=busy or blocked, use_container_width=True)
     render_settings(mode, config)

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.tools import analysis
 from app.tools.base import metric_json
+from app.tools.provenance import historical_input
 from app.tools.providers import HistoricalPricesResult, MarketDataProvider
 
 
@@ -37,6 +38,7 @@ def build_technical_tools(provider: MarketDataProvider) -> list[BaseTool]:
             {"ticker": ticker.upper(), "period": period, "window": window},
             history.source,
             history.note,
+            input_provenance=historical_input(history, "moving_average", {"window": window}, requested_period=period, requested_frequency="1d"),
         )
 
     def calculate_rsi(ticker: str, period: str = "6mo", window: int = 14) -> str:
@@ -49,6 +51,7 @@ def build_technical_tools(provider: MarketDataProvider) -> list[BaseTool]:
             {"ticker": ticker.upper(), "period": period, "window": window},
             history.source,
             history.note,
+            input_provenance=historical_input(history, "rsi", {"window": window, "smoothing": "Wilder"}, requested_period=period, requested_frequency="1d"),
         )
 
     def calculate_macd(ticker: str, period: str = "6mo") -> str:
@@ -61,6 +64,7 @@ def build_technical_tools(provider: MarketDataProvider) -> list[BaseTool]:
             {"ticker": ticker.upper(), "period": period},
             history.source,
             history.note,
+            input_provenance=historical_input(history, "macd", {"fast": 12, "slow": 26, "signal": 9, "initialization": "first-price EMA"}, requested_period=period, requested_frequency="1d"),
         )
 
     def calculate_volatility(ticker: str, period: str = "1y") -> str:
@@ -73,6 +77,7 @@ def build_technical_tools(provider: MarketDataProvider) -> list[BaseTool]:
             {"ticker": ticker.upper(), "period": period},
             history.source,
             history.note,
+            input_provenance=historical_input(history, "annualized_volatility", {"annualization": 252, "returns": "simple", "ddof": 1}, requested_period=period, requested_frequency="1d"),
         )
 
     def calculate_drawdown(ticker: str, period: str = "1y") -> str:
@@ -85,6 +90,7 @@ def build_technical_tools(provider: MarketDataProvider) -> list[BaseTool]:
             {"ticker": ticker.upper(), "period": period},
             history.source,
             history.note,
+            input_provenance=historical_input(history, "drawdown", {"peak": "running Close maximum"}, requested_period=period, requested_frequency="1d"),
         )
 
     return [

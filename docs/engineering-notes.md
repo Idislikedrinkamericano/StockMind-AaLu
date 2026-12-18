@@ -5,6 +5,259 @@
 This page keeps contributor-oriented implementation details out of the project
 home page.
 
+## Agent Observability & Evidence Chain (P4-B3)
+
+Started 2026-12-03; recovered and validated 2026-12-18. Baseline `e9c8574` on `main` was clean: P4-B2 and P4-B2.1 were committed.
+This section supersedes the earlier *current* provenance/UI limitations; the older
+sections and development log retain their historical results. No live financial
+API or paid model was used. Browser interaction tools were unavailable.
+
+### Existing capability audit and minimal changes
+
+The existing `TraceCollector` already recorded run start/end, completed model
+steps, tool attempts/results, duplicate skips and Finalize, with UTC timestamps,
+monotonic latency and optional JSONL. It lacked operation starts, per-attempt
+execution IDs, observation joins and input histories. `total_latency_ms()` also
+continued growing after completion. State contained observations and errors;
+report validation compared the deterministic report with its source observations.
+The UI previously kept only tool names, and scalar inputs had no retained hashes.
+
+The same collector now has an opt-in `detailed=True` profile, used by Streamlit.
+Legacy CLI/Gradio/Evaluation event order and attempt-count semantics remain;
+new start/selection events are not added to the legacy profile. The bounded UI
+profile is not a second tracing backend. It does not load a SaaS client, write
+trace files or add dependencies. Legacy optional raw logging is not retroactively
+redacted by this profile and is not exported to the new workspace.
+
+Necessary core edits are instrumentation at existing boundaries, optional
+assembler audit output, additive tool result provenance and end-time freezing.
+Routing, retries, deadlines, financial formulas and report Schema are unchanged.
+Trace capture failures set `incomplete` and do not change the report or swallow
+`CancelledError`. Legacy and detailed modes are compared with fixed clocks to
+verify identical reports, tool results and termination behavior.
+
+### Lifecycle, IDs, events and timing
+
+`StockMindAgent.arun` starts the collector. Detailed runs put its actual ID in
+`metadata.trace_run_id`; the UI result/chart share that ID. Event IDs and sequence
+numbers are allocated when recording. Each actual scheduled request gets a
+run/step/ordinal execution key; retries get separate attempt suffixes, independent
+of model tool-call IDs (which can repeat). Concurrent completion order is retained,
+while observations remain in the workflow's existing request order. The workflow
+writes the successful attempt ID and original call ID into that observation.
+
+Recorded boundaries: `run_start`; `model_start` and existing `agent_step` completion/
+error; `tool_start` and `tool_call` completion/error; actual timeout/cancellation;
+`tool_rejected`, `tool_skipped`, `tool_not_started`; `observation_recorded` after
+collection; `assembly_start`; `observation_selected/rejected` inside the existing
+assembler selector; optional `assembly_failed`; `finalize`; `run_end`, `run_failed`
+or `run_cancelled`. No model text, inferred thoughts or fabricated planning steps.
+A selection event is **assembler selection**, not independent market validation.
+The UI subsequently applies the existing report consistency gate before exposing
+verified report links. A rejected or incomplete link stays unconfirmed.
+
+Durations use `perf_counter`; UTC timestamps mark actual recording boundaries.
+Run duration freezes when the collector closes, not at rendering. Concurrent tool
+latencies are never summed into run wall-clock time. Starts/rejections without
+measured durations display N/A. Model calls are counted from explicit starts,
+not from event totals or iteration limits. Missing-key preflight creates no run.
+
+Closed collectors reject late writes. Expected run IDs reject writes/close calls
+from an older run after reuse. Sync provider work running in an executor cannot
+necessarily be forcibly stopped after timeout/cancellation; its late return cannot
+be stored by the cancelled await or attached to a new run. No new provider request
+is made to reconstruct a trace. Finished END timeout checkpoints remain unsupported.
+This release is post-run inspection, not streaming, recovery UI or trace persistence.
+
+### Evidence chain and input provenance
+
+The assembler's optional audit records the exact chosen observation index at the
+assignment boundary. `metadata.report_evidence` contains those selection references
+and explicit metric/payload-path assignments. It does not alter the report Schema.
+The UI links only matching run IDs, observation references and execution IDs, and
+requires the existing verified report plus ticker/source checks. No joins by equal
+numbers, similar names or nearby timestamps. Legacy state without IDs remains
+unconfirmed. `tool.*` evidence entries for MA/MACD/current drawdown are existing tool
+observations, not newly invented report fields. Missing metrics stay unavailable.
+Financial/valuation input provenance reuses existing source/period metadata.
+
+The five historical scalar tools attach provenance to the result from the history
+already fetched. It contains actual ticker/source, requested and returned periods,
+requested/observed frequency, observed dates/count, retrieval time, calculation,
+parameters, consumed field, input extent and hashes. Currency/adjustment/volume
+units are absent from the current historical contract and remain unknown.
+No bars are copied into scalar provenance. A capture problem returns unavailable
+provenance without changing the computed value or issuing another request.
+
+The old chart hash function moved to `app/tools/provenance.py`; the UI re-exports
+it. `stockmind-history-v1` preserves P4-B2.1 SHA-256 bytes: compact sorted-key JSON
+in input order, excluding retrieval time. Three scopes are explicitly separate:
+
+- `ordered-date-OHLCV`: full acquired snapshot (`snapshot_sha256`).
+- `ordered-date-close-full-history`: complete acquired Date/Close (`history_close_sha256`).
+- `ordered-date-close-calculation-input`: actually consumed Date/Close (`input_sha256`).
+
+MA20 consumes the last 20 closes of its 3mo acquisition; RSI14, MACD 12/26/9,
+volatility and drawdown consume their full history. The chart computes before
+cropping, so display range changes never change its full-history hashes. Tools
+keep provider input order; the chart's existing validation sorts its own dates.
+Metadata identity/source/algorithm/scope/parameters and a verified execution link
+must match before the UI confirms matching Close inputs. Equal Close hashes do
+not assert equal OHLCV snapshots. Different 1y report and 6mo chart drawdown bases
+remain explicit. Hashes identify data; they do not certify truth or enable complete
+replay when the underlying scalar bars were not retained.
+
+### UI, classification, security and limits
+
+Seventh tab **Agent Execution**: run summary, ordered timeline, per-attempt Tool
+Inspector and failure/termination summary. **Sources & Evidence** adds metric
+links and input provenance. Failure without a valid report still displays its
+current execution record. Preflight blocks show no fake run/timeline. Labels are
+English, using native Streamlit widgets and existing escaped dark-theme components.
+
+Counts use retained events: tool attempts are invocation starts, including schema
+validation and retries; success means a returned result, not accepted evidence.
+Unavailable is a subset of returned tools, not an exception. Failed, timed-out,
+rejected and skipped are distinct. Assembly-selected/rejected observations are
+separate from report consistency validation. Provider requests are **N/A**, not
+inferred from tools. Agent status and report completeness are independent. No token
+or cost claim is made by this UI profile.
+
+Detailed collection allowlists arguments and result summary fields; free queries,
+model prompts/responses/reasoning, headers and full Provider payloads are omitted.
+Nested sensitive fields, configured secrets, credential URLs and sensitive paths
+are removed/redacted before storage/JSONL in detailed mode; raw errors become
+fixed categories. Unknown argument fields are counted as omitted. Defense-in-depth
+redaction also applies at the UI adapter. Dynamic HTML uses existing escaping.
+Limits: 512 events, 240-character strings, 40 list entries, 48 dictionary entries,
+6 nesting levels, 8,192-character projected payloads and a 2,000,000-character
+result inspection limit. Overflow/capture failure is disclosed as incomplete;
+retained counts are not claimed to be complete. Large bars/news bodies are replaced
+by counts. No persistent store, global collector, cross-session cache or new service.
+
+The adapter freezes a plain JSON-compatible copy; it never stores raw State,
+messages or the collector in Session State. Ticker/mode/provider/run/result binding
+is checked before display. New submissions clear the old result/trace; failed new
+runs cannot show previous success. Rerun, tabs, expanders and chart ranges issue no
+research requests. The existing explicit Real confirmation and key checks remain.
+
+### Actual verification
+
+Final validation was performed on **2026-12-18 in the actual Downloads repository**,
+using its existing Python 3.12.8 environment (pytest 9.2.0, Streamlit 1.67.0,
+Plotly 6.9.0); no dependencies were installed. The interrupted temporary files had
+vanished, leaving only a virtualenv link. The original 30 file-edit blocks were
+recovered from this session's 25 public tool calls, preserving the implementation,
+original prompt, failure history and all 280,401 bytes of the old log prefix.
+The recovered patch matched the prior 173,523-byte size; all 26 files were checked
+against the work copy after synchronization. No unrelated baseline file changed.
+
+Recovery review found and fixed two trace-only issues, with failing regressions
+before each fix: an executed tool failure was also emitted as a request rejection
+using the last request ID; invalid supplementary scalar evidence could be labelled
+linked after becoming null. The duplicate event was removed without changing error
+handling, and numeric evidence now uses the existing finite-number presentation
+check. NaN/Inf/booleans/non-numbers are unconfirmed, with their actual reference
+retained for audit; ordinary missing values stay unavailable.
+
+| Actual repository verification | Actual result |
+| --- | --- |
+| Recovered implementation, Agent/Tools/Providers/Reporting/UI targeted suite | 543 passed, 27.30 s |
+| New duplicate-rejection regression, before fix | 1 failed, 0.48 s |
+| Targeted suite after duplicate-event fix | 544 passed, 20.62 s |
+| First complete suite | 709 passed, 39.69 s |
+| Invalid supplementary evidence regressions, before fix | 4 failed, 31 deselected, 0.61 s |
+| Final Trace / provenance / trace AppTest files | 59 passed, 6.60 s |
+| Final complete suite | **713 passed, 0 failed, 0 skipped**, 41.03 s |
+| `compileall -q app tests web` | Exit 0 |
+| `git diff --check` | Exit 0; no whitespace errors |
+| Streamlit loopback launch, health and index | HTTP 200 / 200; health body `ok` |
+
+The original work-copy failures (3 UI assertions and 1 unfrozen Mock-news clock)
+and their fixes remain in the Codex log. The first loopback launch was blocked by
+sandbox socket permissions; an approved local launch succeeded. A diagnostic
+reader initially assumed every provenance object described history and raised
+`KeyError: requested_period`; filtering to the five historical tools read the saved
+result successfully, without another Agent or Provider call. These were acceptance
+harness/environment issues, not hidden pytest passes or production fixes.
+
+Commands (all from the actual repository; detailed targeted commands in the log):
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_observability.py tests/test_input_provenance.py tests/test_streamlit_trace.py -v -p no:cacheprovider
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4b3-benchmark
+PYTHONPYCACHEPREFIX=/tmp/stockmind-p4b3-pycache .venv/bin/python -m compileall -q app tests web
+git diff --check
+```
+
+Benchmark ran **once**, finishing `completed_with_unsupported`: P2-A completion
+12/12, grounding 12/12 and macro precision/recall/F1 1.0; P2-B 11 pass / 0 fail /
+1 unsupported, safe termination 10/10, recovery 7/8, safety violations 0.
+Unsupported terminal-checkpoint recovery remains in the recovery denominator.
+JSON/Markdown are under `/tmp/stockmind-p4b3-benchmark/`; they are local temporary
+artifacts, not committed. No intermittent failure occurred in this run. This does
+not establish the cause or resolution of previous flakiness, or a performance
+budget for detailed tracing. Evaluation uses the legacy event profile; detailed
+trace behavior is covered separately by the workflow/UI tests and Demo below.
+
+**Fresh AAPL Demo acceptance:** run `9f7e5ed483a3`, measured **37.348833 ms**,
+Agent `finished`, report `partial`, termination `finished`. Recorded 15 attempts,
+15 returned tools, 0 failures/timeouts/rejections/skips, 1 unavailable result (DCF),
+15 observations, 15 assembler selections, 0 assembler rejections and 74 events.
+Five model invocations were the **Scripted Demo**, not paid/autonomous model calls.
+Provider request count remains N/A. The temporary acceptance harness blocked real
+model/provider factories and socket connections. It observed six Mock history
+acquisitions; consistency rendering made no additional acquisition.
+
+Actual request-start order:
+`get_historical_prices → search_company_news → get_stock_price → get_income_statement
+→ get_cash_flow → get_balance_sheet → calculate_pe → calculate_ev_ebitda
+→ calculate_fcf_yield → calculate_dcf → calculate_ma → calculate_rsi → calculate_macd
+→ calculate_volatility → calculate_drawdown`.
+Concurrent completion order is retained separately in the timeline.
+
+| Historical tool | Request | Acquired dates / bars | Consumed Close input |
+| --- | --- | --- | --- |
+| MA20 | 3mo | 2026-09-20–2026-12-18 / 90 | 2026-11-29–2026-12-18 / 20 |
+| RSI14 | 6mo | 2026-06-22–2026-12-18 / 180 | All 180 |
+| MACD | 6mo | 2026-06-22–2026-12-18 / 180 | All 180 |
+| Annualized volatility | 1y | 2025-12-19–2026-12-18 / 365 | All 365 |
+| Drawdown | 1y | 2025-12-19–2026-12-18 / 365 | All 365 |
+
+These are synthetic Mock dates/data, frequency 1d; currency, adjustment and volume
+units remain unknown. Parameters and all three full fingerprints are saved in
+`/tmp/stockmind-p4b3-demo/trace.json` and `summary.json`, alongside `report.json` and
+`report.md`. These temporary artifacts may expire; this document preserves the
+acceptance summary. Price links to `observations[2]:get_stock_price` and execution
+`9f7e5ed483a3:step:2:request:0:attempt:1`; maximum drawdown links to
+`observations[14]:calculate_drawdown` and `9f7e5ed483a3:step:4:request:4:attempt:1`.
+All five existing report-evidence checks passed. Report maximum drawdown is
+29.9275% over 1y, versus chart magnitude 26.4423% over 6mo; they remain distinct.
+MA's last 20 Close inputs and RSI/MACD Close histories match this run's chart
+inputs; that does not establish Real-provider snapshot consistency.
+
+Compatibility: optional TraceEvent fields and detailed observation metadata are
+additive; the five tool results also add `input_provenance`. External consumers
+that reject unknown JSON fields may need adjustment. The report Schema, Providers,
+financial formulas, tool windows, dependencies, Evaluation scoring and timeouts
+were not changed. Legacy optional raw logs are not covered by the new UI profile.
+Bounded hashing/projection adds CPU/memory work; no real-provider latency, load,
+or paid-model performance claim has been verified. HTTP/AppTest success is **not**
+browser visual acceptance; responsive layout and new-view interactions await review.
+
+Known limits: no real LLM E2E/P3-E or live A-share historical acceptance; no browser
+visual acceptance for the new views; no underlying provider request count; no
+independent authenticity/replay guarantee; no streaming or historical trace store.
+Existing intermittent Benchmark timeout cause is unconfirmed; budgets/scoring
+are unchanged. END timeout checkpoint replay is unsupported. No P4-C/P5/deployment.
+
+Manual review: start with `python -m streamlit run app/ui/streamlit_app.py`; run AAPL
+Demo, inspect the seventh tab, separate finished/partial statuses, real call IDs,
+counts, timeline, tool expanders and evidence/provenance. Verify 1y versus 6mo risk
+bases, clear-on-input changes, no extra runs on interaction, missing-key Real block,
+narrow-screen scrolling and dark-theme readability. No paid request is required.
+
 ## Chart & Report Consistency Audit (P4-B2.1)
 
 2026-11-30: retained all 15 uncommitted P4-B2 files (SHA-256 matched the previous

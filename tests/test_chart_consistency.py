@@ -132,16 +132,18 @@ def test_different_windows_explain_drawdown_but_do_not_rewrite_report(demo):
     # Latest MA20 inputs match even though the requested full windows differ.
     assert [b.close for b in by_tool["calculate_ma"]["bars"][-20:]] == [b.close for b in result.history.bars[-20:]]
     rows = {r["metric"]: r for r in comparison_rows(result, result.history)}
-    for metric in ("Maximum drawdown magnitude", "Current drawdown magnitude", "MA20"):
+    for metric in ("Maximum drawdown magnitude", "Current drawdown magnitude"):
         assert "Different requested windows" in rows[metric]["assessment"]
     assert "1y" in rows["Maximum drawdown magnitude"]["report_basis"]
-    assert "actual dates / input history fingerprint unavailable" in rows["Maximum drawdown magnitude"]["report_basis"]
+    assert "365 bars" in rows["Maximum drawdown magnitude"]["report_basis"]
+    assert "Full requested windows differ" in rows["MA20"]["assessment"]
+    assert "fingerprints match" in rows["MA20"]["assessment"]
     assert "6mo" in rows["Maximum drawdown magnitude"]["chart_basis"]
     assert "2026-06-04 to 2026-11-30" in rows["Maximum drawdown magnitude"]["chart_basis"]
     assert rows["Historical price return"]["assessment"] == "Consistent: same retained observation."
     for metric in ("RSI14", "MACD", "MACD signal", "MACD histogram"):
-        assert "Values agree within rounding" in rows[metric]["assessment"]
-        assert "unconfirmed" in rows[metric]["assessment"]  # Matching numbers ≠ proof of snapshot identity.
+        assert "recorded Close calculation input fingerprints match" in rows[metric]["assessment"]
+        # Confirmation now requires execution-linked actual input fingerprints, not just equal values.
     assert "Independent quote" in rows["Available price / last Close"]["assessment"]
     assert "as-of: unavailable" in rows["Available price / last Close"]["report_basis"]
     assert rows["Annualized volatility"]["chart_value"] == "N/A"

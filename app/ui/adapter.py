@@ -23,6 +23,7 @@ from app.graph.workflow import AgentConfig
 from app.models.demo import build_demo_model
 from app.models.providers import get_chat_model
 from app.observability.tracing import TraceCollector
+from app.observability.safety import SafeProjection
 from app.reporting.markdown import report_to_markdown
 from app.schemas.report import StockResearchReport
 from app.tools import build_tools, get_data_provider
@@ -67,6 +68,8 @@ class AnalysisResult:
     tool_calls: list[str] = field(default_factory=list)  # actual trace attempts, not requests
     technical: dict[str, Any] = field(default_factory=dict)  # presentation-only observed values/provenance
     run_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    trace: dict[str, Any] | None = None
+    financial_provider: str | None = None
     history: ChartHistory | None = None  # Bound to this result; never a shared cache.
 
 
@@ -161,6 +164,10 @@ def map_state(request: ResearchRequest, state: dict, events: list) -> AnalysisRe
     symbol = validate_symbol(request.symbol)
     status = state.get("status")
     result = AnalysisResult(symbol, request.mode, "error", agent_status=status)
+    result.financial_provider = "mock" if request.mode == "Demo" else request.financial_provider
+    trace_run_id = state.get("metadata", {}).get("trace_run_id")
+    if trace_run_id:
+        result.run_id = trace_run_id
     if not all(evidence_checks(state, symbol).values()):
         result.messages = [ERRORS["report_error"]]
         return result
@@ -202,7 +209,8 @@ def map_state(request: ResearchRequest, state: dict, events: list) -> AnalysisRe
     result.tool_calls = [event.tool_name for event in events if event.event_type == "tool_call"]
     for tool, payload, ref in payloads:
         provenance = {key: payload.get(key) for key in (
-            "source", "timestamp", "as_of", "data_period", "period", "period_end", "note", "inputs", "ticker")}
+            "source", "timestamp", "as_of", "data_period", "period", "period_end", "note", "inputs", "ticker", "input_provenance")}
+        provenance["input_provenance"] = SafeProjection().bounded(provenance.get("input_provenance"))
         result.sources.append(_sanitize({"tool": tool, "observation_ref": ref, **provenance}, errors))
         if tool == "get_stock_price":
             result.quote = _sanitize({key: payload.get(key) for key in (
@@ -233,6 +241,8 @@ def run_analysis(request: ResearchRequest, *, confirmed: bool = False) -> Analys
             return AnalysisResult(symbol, "Real", "configuration", messages=reasons)
         if not confirmed:
             return AnalysisResult(symbol, "Real", "confirmation", messages=[ERRORS["confirmation"]])
+    tracer = None
+    state = {}
     try:
         with tracing_context(enabled=False):
             if request.mode == "Demo":
@@ -250,7 +260,7 @@ def run_analysis(request: ResearchRequest, *, confirmed: bool = False) -> Analys
                 agent_config = AgentConfig(language="en", max_iterations=config.max_iterations,
                     llm_timeout_seconds=config.llm_timeout, run_timeout_seconds=config.deadline,
                     tool_timeout_seconds=config.tool_timeout, tool_retries=0, retry_jitter=0)
-            tracer = TraceCollector()  # No disk logging, even with STOCKMIND_TRACE_DIR set.
+            tracer = TraceCollector(detailed=True)  # No disk logging, even with STOCKMIND_TRACE_DIR set.
             agent = StockMindAgent(llm=llm, tools=build_tools(provider), config=agent_config,
                                    language="en", tracer=tracer, checkpointer="memory")
             state = agent.run(
@@ -258,12 +268,31 @@ def run_analysis(request: ResearchRequest, *, confirmed: bool = False) -> Analys
                 "valuation and risks. Cite sources and disclose missing data and periods. Do not guess.",
                 ticker=symbol,
             )
-            return map_state(request, state, tracer.events)
+            result = map_state(request, state, tracer.events)
+            _attach_trace(result, tracer, state, request, config)
+            return result
     except Exception as exc:
         kind = _error_kind(f"{type(exc).__name__}: {exc}")
         if request.mode == "Demo":
             kind = "demo_unavailable"
-        return AnalysisResult(symbol, request.mode, "error", messages=[ERRORS[kind]])
+        result = AnalysisResult(symbol, request.mode, "error", messages=[ERRORS[kind]])
+        if tracer is not None and tracer.run_id:
+            result.run_id = tracer.run_id
+            result.agent_status = state.get("status", "error")
+            result.financial_provider = "mock" if request.mode == "Demo" else request.financial_provider
+            _attach_trace(result, tracer, state, request, config)
+        return result
+
+
+def _attach_trace(result, tracer, state, request, config):
+    from app.ui.trace_adapter import build_trace
+    try:
+        result.trace = build_trace(result, tracer, state,
+            financial_provider="mock" if request.mode == "Demo" else request.financial_provider,
+            model_provider="scripted" if request.mode == "Demo" else config.llm_provider,
+            model="ScriptedReActDemoModel" if request.mode == "Demo" else config.model)
+    except Exception:
+        result.messages.append("Execution trace unavailable: observability processing failed; the report is unchanged.")
 
 
 def execute_once(session: MutableMapping, submission_id: str, request: ResearchRequest, *,

@@ -9,6 +9,8 @@ import math
 
 from app.ui import formatting as f
 from app.ui.chart_data import ChartHistory
+from app.tools.provenance import FINGERPRINT_VERSION, history_fingerprint
+from app.ui.trace_adapter import linked_input
 
 
 def _source(result, tool):
@@ -63,12 +65,16 @@ def comparison_rows(result, history: ChartHistory | None) -> list[dict]:
         inputs = source.get("inputs") or {}
         period = inputs.get("period") or source.get("period")
         ref = source.get("observation_ref")
+        provenance = linked_input(result, source)
         same_ref = usable and bool(ref) and ref == history.observation_ref
         basis = metric_basis(result, tool) + f" · {ref or 'observation reference unavailable'}"
         if kind == "price":
             basis += f" · {source.get('data_period') or 'price type unknown'} · market as-of: {source.get('as_of') or 'unavailable'}"
         elif kind == "return" and same_ref:
             basis += f" · {history.bars[0].date} to {history.bars[-1].date} · {len(history.bars)} bars · Close price return"
+        elif provenance:
+            basis += (f" · {provenance.get('observed_start') or 'unknown'} to {provenance.get('observed_end') or 'unknown'}"
+                      f" · {provenance.get('bar_count')} bars · calculation inputs: {provenance.get('input_count')} Close values")
         else:
             basis += " · actual dates / input history fingerprint unavailable (not retained)"
         if kind in {"ma", "rsi"}:
@@ -85,6 +91,23 @@ def comparison_rows(result, history: ChartHistory | None) -> list[dict]:
             assessment = "Unconfirmed: requested period unavailable."
         elif kind in {"ma", "rsi"} and inputs.get("window") != {"ma": 20, "rsi": 14}[kind]:
             assessment = "Different or unknown indicator window; not comparable."
+        elif (provenance and provenance.get("fingerprint_algorithm") == FINGERPRINT_VERSION
+              and provenance.get("input_scope") == "ordered-date-close-calculation-input"
+              and provenance.get("ticker") == history.symbol and provenance.get("source") == history.source
+              and provenance.get("frequency") == history.frequency == "1d"
+              and provenance.get("requested_period") == period
+              and provenance.get("calculation") == {"ma": "moving_average", "rsi": "rsi", "macd": "macd", "drawdown": "drawdown"}.get(kind)
+              and provenance.get("parameters") == {"ma": {"window": 20}, "rsi": {"window": 14, "smoothing": "Wilder"},
+                  "macd": {"fast": 12, "slow": 26, "signal": 9, "initialization": "first-price EMA"},
+                  "drawdown": {"peak": "running Close maximum"}}.get(kind)
+              and provenance.get("input_count") == (20 if kind == "ma" else len(history.bars))
+              and provenance.get("input_sha256") == history_fingerprint(history.bars[-20:] if kind == "ma" else history.bars, close_only=True)):
+            tolerance = 5.00001e-7 if kind in {"macd", "drawdown"} else 1e-12
+            equal = math.isclose(value, chart, rel_tol=1e-12, abs_tol=tolerance)
+            assessment = ("Consistent: recorded Close calculation input fingerprints match." if equal else
+                          "Mismatch despite matching recorded Close calculation inputs.")
+            if period != history.requested_period:
+                assessment += " Full requested windows differ."
         elif period != history.requested_period:
             assessment = "Different requested windows; values are not required to match."
         elif kind != "return" and history.frequency != "1d":

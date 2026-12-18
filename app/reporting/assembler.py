@@ -45,7 +45,25 @@ def _source(payload: dict[str, Any], fallback: str = "unknown") -> str:
     return f"{src} ({ts})" if ts else str(src)
 
 
-def build_grounded_report(state: dict[str, Any], language: str = "en") -> StockResearchReport | None:
+def _audit_observation(audit, index, obs, status, reason):
+    """Observe the existing selector, without changing acceptance or values."""
+    if audit is None:
+        return
+    try:
+        name = obs.get("tool")
+        ref = f"observations[{index}]:{name}"
+        if status == "selected":
+            audit["selected"][name] = {"observation_ref": ref, "index": index,
+                "execution_id": obs.get("execution_id"), "tool_call_id": obs.get("tool_call_id"),
+                "trace_run_id": obs.get("trace_run_id")}
+        audit["observe"](event_type="observation_selected" if status == "selected" else "observation_rejected",
+            tool_name=name, execution_id=obs.get("execution_id"), tool_call_id=obs.get("tool_call_id"),
+            observation_ref=ref, status=status, metadata={"reason": reason, "validation_scope": "assembler selection"})
+    except Exception:
+        audit["incomplete"] = True
+
+
+def build_grounded_report(state: dict[str, Any], language: str = "en", *, audit: dict | None = None) -> StockResearchReport | None:
     """Build a report purely from collected tool observations."""
     observations = state.get("observations", [])
     if not observations:
@@ -53,18 +71,23 @@ def build_grounded_report(state: dict[str, Any], language: str = "en") -> StockR
 
     ticker = (state.get("ticker") or "UNKNOWN").upper()
     data: dict[str, dict[str, Any]] = {}
-    for obs in observations:
+    for index, obs in enumerate(observations):
         name = obs.get("tool")
         args = obs.get("args") or {}
         requested_ticker = args.get("ticker")
         if requested_ticker is not None and str(requested_ticker).strip().upper() != ticker:
+            _audit_observation(audit, index, obs, "rejected", "requested ticker mismatch")
             continue
         payload = _load(obs)
         payload_ticker = payload.get("ticker")
         if payload_ticker not in (None, "MARKET") and str(payload_ticker).strip().upper() != ticker:
+            _audit_observation(audit, index, obs, "rejected", "observation ticker mismatch")
             continue
         if name and payload and name not in data:
             data[name] = payload
+            _audit_observation(audit, index, obs, "selected", "first matching observation used by assembler")
+        else:
+            _audit_observation(audit, index, obs, "rejected", "empty observation or later observation for an already selected tool")
 
     if not data:
         return None
@@ -132,6 +155,27 @@ def build_grounded_report(state: dict[str, Any], language: str = "en") -> StockR
         "linear_extrapolation_note": "naive linear extrapolation, not a prediction",
         "data_sources": sources,
     }
+
+    if audit is not None:
+        # These are the exact assignments above, not numeric/tool-name guesses.
+        bindings = {
+            "price": ("get_stock_price", "price"), "change": ("get_historical_prices", "bars.close: first/last price return"),
+            "revenue": ("get_income_statement", "revenue"), "net_income": ("get_income_statement", "net_income"),
+            "ebitda": ("get_income_statement", "ebitda"), "eps": ("get_income_statement", "eps_diluted"),
+            "free_cash_flow": ("get_cash_flow", "free_cash_flow"), "total_debt": ("get_balance_sheet", "total_debt"),
+            "cash": ("get_balance_sheet", "cash_and_equivalents"), "pe": ("calculate_pe", "value"),
+            "ev_ebitda": ("calculate_ev_ebitda", "value"), "fcf_yield": ("calculate_fcf_yield", "value"),
+            "rsi": ("calculate_rsi", "value"), "annualized_volatility": ("calculate_volatility", "value"),
+            "max_drawdown": ("calculate_drawdown", "value.max_drawdown"),
+            "dcf_intrinsic_value": ("calculate_dcf", "value.intrinsic_value_per_share"),
+        }
+        try:
+            for field, (tool, path) in bindings.items():
+                audit["fields"]["key_metrics." + field] = {
+                    **audit["selected"].get(tool, {}), "tool": tool, "payload_path": path,
+                    "availability": "available" if key_metrics[field] is not None else "unavailable"}
+        except Exception:
+            audit["incomplete"] = True
 
     has_price = price_v is not None
     has_history = bool(closes)

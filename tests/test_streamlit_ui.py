@@ -95,7 +95,7 @@ def test_demo_button_executes_once_and_rerun_does_not_repeat(monkeypatch):
     assert len(calls) == 1
     assert app.session_state["result"].agent_status == "finished"
     assert app.session_state["result"].symbol == "AAPL"
-    assert len(app.tabs) == 6
+    assert len(app.tabs) == 7 and app.tabs[-1].label == "Agent Execution"
     assert "Partially completed" in text(app)
     assert "mock" in text(app)
     assert len(metrics(app)) >= 6

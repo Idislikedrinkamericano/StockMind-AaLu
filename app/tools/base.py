@@ -50,6 +50,7 @@ def metric_json(
     inputs: dict[str, Any],
     source: str,
     note: str | None = None,
+    *, input_provenance: dict[str, Any] | None = None,
 ) -> str:
     """Serialise a deterministic computation result with its provenance."""
     return json.dumps(
@@ -60,5 +61,6 @@ def metric_json(
             "source": f"computed from {source} data",
             "timestamp": utc_now().isoformat(),
             "note": note,
+            **({"input_provenance": input_provenance} if input_provenance is not None else {}),
         }
     )

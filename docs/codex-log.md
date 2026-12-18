@@ -7679,3 +7679,1790 @@ P4-B1/P4-B2 间歇 Benchmark 超时根因仍未知；END timeout checkpoint 仍 
 Agent/Models/Graph/Tools/Reporting/Schemas/Evaluation/Observability、Examples、Web
 与 HEAD 一致。暂存区为空，HEAD 仍 6e4a798。最终执行 git status --short、
 git diff --stat、git diff --check；不 Commit / Push / Tag / Release，等待人工 Review。
+
+
+## 2026-12-03 · P4-B3 — Agent Observability & Evidence Chain
+
+### 用户完整原始 Prompt
+
+# StockMind P4-B3 — Agent Observability & Evidence Chain
+
+## 0. 项目背景与当前开发状态
+
+你现在负责 StockMind-AaLu 项目的 P4-B3 开发。
+
+StockMind 是一个基于 Python、LangGraph 和 ReAct 架构的 AI 股票研究 Agent，支持结构化金融工具调用、确定性报告生成、证据验证、离线 Evaluation 和 Streamlit 研究终端。
+
+实际项目目录：
+
+`/Users/luyanran/Downloads/StockMind-AaLu`
+
+GitHub：
+
+`https://github.com/Idislikedrinkamericano/StockMind-AaLu`
+
+当前已知开发基线：
+
+- P0–P1：核心 Agent、金融工具、数据验证、安全报告。
+- P2-A/B/C：离线 Evaluation、可靠性评估及 Benchmark。
+- P3：真实 Provider 集成与 Smoke Test。
+- P4-A：Streamlit Web UI MVP，443 passed。
+- P4-B1：Research Terminal UI Redesign，504 passed。
+- P4-B2：Financial Visualization，628 passed。
+- P4-B2.1：Chart & Report Consistency Audit，654 passed，0 failed，0 skipped。
+
+P4-B2 和 P4-B2.1 已完成代码开发、离线测试及主要页面人工检查。用户计划在开始本阶段前合并提交。
+
+不要假定最新 commit hash，必须实际检查 Git 状态。
+
+当前已知限制：
+
+- P3-E 真实 LLM Agent E2E 尚未完成。
+- A 股历史行情真实验收尚未完成。
+- Benchmark 存在间歇性超时，根因未确认。
+- END timeout checkpoint recovery 仍为 unsupported。
+- 标量金融工具未完整保留输入历史数据的 provenance。
+- 部分浏览器交互与响应式验收尚未完成。
+
+本阶段不需要真实金融 API 或付费 LLM。
+
+## 1. 本阶段目标
+
+实现可观测、可审计、能够展示真实执行证据的 Agent Research Workspace。
+
+核心目标：
+
+1. Agent Run Summary。
+2. Actual Execution Timeline。
+3. Tool Call Inspector。
+4. Evidence Chain。
+5. Financial Input Provenance。
+6. Failure & Termination Observability。
+7. Session-bound Trace Management。
+8. 安全、脱敏、可验证的执行记录展示。
+
+本阶段的重点不是增加金融指标，也不是继续重做整个 UI，而是展示 StockMind Agent 实际执行了什么、获得了什么数据、如何关联证据，以及为什么出现部分完成或失败。
+
+所有执行事件、状态、时间、工具调用次数及引用必须来自实际运行。
+
+## 2. 开发边界与禁止事项
+
+禁止：
+
+- 重写整个 Agent 或 LangGraph Workflow。
+- 为展示效果伪造工具调用、执行事件或耗时。
+- 使用固定 Timeline 冒充真实运行轨迹。
+- 将 Demo Scripted Model 描述为自主 LLM 决策。
+- 展示或记录隐藏的 Chain-of-Thought。
+- 暴露 API Key、Authorization Header、完整环境变量或其他敏感信息。
+- 将未验证的工具输出描述为可信证据。
+- 为生成 Trace 再次请求 Provider。
+- 修改金融公式以迎合 UI。
+- 修改 Evaluation 评分标准或超时预算。
+- 删除测试或弱化已有断言。
+- 引入不必要的数据库、消息队列、外部 tracing SaaS 或前端框架。
+- 调用真实金融 API 或付费 LLM。
+- 提前实现 P4-C、P5 或生产部署。
+- 自动 commit、push、tag 或 release。
+- 使用破坏性的 Git 清理操作。
+
+允许为真实事件采集、输入 provenance 和运行绑定进行必要的最小核心修改，但必须说明原因和影响范围，并保持现有业务语义与兼容性。
+
+## 3. 开始前的仓库审计
+
+执行：
+
+```bash
+pwd
+git status --short
+git log -5 --oneline
+git diff --stat
+git diff --check
+```
+
+确认：
+
+- 实际项目路径。
+- 当前 HEAD。
+- P4-B2 与 P4-B2.1 是否已提交。
+- 当前工作区是否干净。
+- 是否存在用户未提交修改。
+
+如果 P4-B2 尚未提交，或存在无法判断归属的修改，报告状态并等待用户确认，不要覆盖或擅自提交。
+
+阅读实际存在的：
+
+- Agent entry point。
+- LangGraph Workflow 与 State。
+- Tool registry 和执行器。
+- LLM client 与 scripted model。
+- Provider interfaces。
+- Observation schema。
+- Evidence validation。
+- Report assembler。
+- 现有 tracing、logging、checkpoint 及 timeout 实现。
+- Evaluation framework。
+- app/ui/adapter.py。
+- app/ui/streamlit_app.py。
+- app/ui/components.py。
+- app/ui/consistency.py。
+- app/ui/chart_data.py。
+- app/ui/chart_ui.py。
+- README 与 engineering notes。
+
+以上核心模块的实际路径以仓库为准。
+
+优先复用已有 tracing 能力，不要创建与现有系统重复的独立 tracing 框架。
+
+首先输出简洁的现有能力审计：
+
+- 已有事件。
+- 已有时间记录。
+- 已有 Tool Call 信息。
+- 已有 Observation 引用。
+- 已有错误及终止状态。
+- 缺失的可观测信息。
+- 建议的最小改动方案。
+
+随后继续实施，不必等待额外批准，除非发现工作区冲突或必须进行超出本阶段范围的架构修改。
+
+## 4. Agent Trace 数据模型
+
+根据实际架构设计轻量、结构化、可验证的运行记录。
+
+建议覆盖以下概念：
+
+- RunTrace。
+- TraceEvent。
+- ToolExecutionRecord。
+- InputProvenance。
+- EvidenceReference。
+
+命名可以根据现有项目风格调整，不强制创建上述所有类。
+
+### 4.1 Run Metadata
+
+尽可能记录：
+
+- run_id。
+- ticker。
+- execution_mode。
+- financial_provider。
+- model_provider。
+- model identifier。
+- started_at。
+- finished_at。
+- measured duration。
+- execution status。
+- report completion status。
+- termination reason。
+
+Agent 执行状态与报告完整性必须分别记录。
+
+例如：
+
+Agent 已正常结束，但报告因缺失财务数据而 partially completed，这两者不矛盾。
+
+缺失信息显示 unavailable，不进行推断填充。
+
+### 4.2 Event Metadata
+
+事件应根据实际运行边界记录：
+
+- event_id。
+- run_id。
+- sequence number。
+- event type。
+- event name。
+- status。
+- timestamp。
+- duration（如果实际测量）。
+- tool call identifier（适用时）。
+- observation reference（适用时）。
+- safe metadata。
+- sanitized error information（适用时）。
+
+要求：
+
+- 事件顺序来自实际执行记录。
+- 使用单调时钟测量 duration。
+- UTC 时间用于实际时间戳。
+- 不使用 UI 渲染时间代替 Agent 执行时间。
+- 不通过事件数量推断 LLM 调用次数。
+- 不将缺失的 duration 填为 0。
+- 并发情况下不得将工具耗时总和误认为运行 wall-clock time。
+
+优先复用已有可靠计时机制。
+
+## 5. Actual Execution Timeline
+
+在真实执行边界采集适用事件，包括：
+
+- Research started。
+- Model invocation started / completed / failed。
+- Tool execution started / completed / failed。
+- Observation accepted / rejected。
+- Report assembly started / completed / failed。
+- Timeout。
+- Rate limit。
+- Termination。
+- Research finished。
+
+只有实际存在的执行边界才可以生成对应事件。
+
+不要求每次运行都包含上述全部事件。
+
+如果已有 Workflow 无法提供某个边界的精确事件，不得在运行结束后虚构该事件。
+
+允许将真实事件按实际工具类型分组，例如：
+
+- Market Data。
+- Technical Analysis。
+- Fundamentals。
+- Valuation。
+- Risk。
+- Reporting。
+
+但分组仅用于展示，不得改变实际执行顺序。
+
+Demo 必须明确标注：
+
+- Scripted execution。
+- Synthetic data。
+- No autonomous LLM decisions。
+- No external requests。
+
+Real Mode 的记录必须明确区分实际模型调用、工具调用和数据请求。
+
+本阶段优先实现运行结束后的真实 Trace 展示，不强制实现实时 Streaming。
+
+如果没有实时事件传输能力，不得宣称支持实时执行监控。
+
+## 6. Tool Call Inspector
+
+为实际执行的工具提供可展开的检查面板。
+
+展示适用字段：
+
+- Tool name。
+- Tool call ID。
+- Execution sequence。
+- Sanitized arguments。
+- Execution status。
+- Measured duration。
+- Validated result summary。
+- Observation reference。
+- Data source。
+- Error category。
+- Sanitized error message。
+
+必须区分：
+
+- 工具调用尝试。
+- 成功工具调用。
+- 失败工具调用。
+- 超时工具调用。
+- 被拒绝的工具调用。
+- 工具成功执行但返回 unavailable。
+- Observation 被接受或拒绝。
+
+不要将所有 unavailable 结果都归类为异常。
+
+不要将 Tool Call Count 与底层 Provider Request Count 混为一谈。
+
+如果现有架构没有可靠采集底层 Provider 请求次数，则显示 unavailable，不通过工具调用数量推断。
+
+相同工具多次调用必须分别记录，不得按工具名覆盖之前的调用。
+
+对于超时后仍可能继续执行的同步 Provider 请求：
+
+- 保留已有取消限制。
+- 不宣称底层请求已经被强制取消。
+- 不允许迟到结果污染已结束的 Trace 或其他 Run。
+- 明确区分超时状态与实际底层任务是否停止。
+
+## 7. Evidence Chain
+
+建立真实、可验证的报告指标与 Observation 引用关系。
+
+优先复用现有 Evidence validation、Report schema 和 Observation identifiers。
+
+支持适用的：
+
+- Report field → Evidence reference。
+- Evidence reference → Observation。
+- Observation → Tool execution。
+- Tool execution → Input provenance。
+
+重点覆盖：
+
+- Available Price。
+- Historical Return。
+- MA。
+- RSI。
+- MACD。
+- Annualized Volatility。
+- Max Drawdown。
+- Current Drawdown。
+- Financial statement metrics。
+- Valuation metrics。
+
+只为实际存在的指标及引用建立关联。
+
+不得通过数值相同、工具名称相似或时间接近来猜测 Evidence 引用。
+
+如果无法建立可靠关联：
+
+- 显示 unconfirmed 或 unavailable。
+- 说明缺失的关联信息。
+- 不生成虚构 ID。
+- 不将缺失 Evidence 描述为验证通过。
+
+保持已有报告 Evidence validation 的安全边界。
+
+不允许为了生成 Trace 而绕过验证流程。
+
+## 8. Financial Input Provenance
+
+P4-B2.1 已确认：
+
+- Historical Return 与 Chart 使用 6mo。
+- MA 使用 3mo。
+- RSI 与 MACD 使用 6mo。
+- Volatility 与 Drawdown 使用 1y。
+- 报告最大回撤与图表最大回撤差异来自不同窗口，而非公式错误。
+- 普通运行中的标量工具未完整保存输入 bars，因此无法独立确认实际日期、输入指纹和快照一致性。
+
+本阶段需要优先补足标量金融工具的实际输入 provenance。
+
+### 8.1 记录字段
+
+对于实际使用历史价格序列的金融工具，在不增加 Provider 请求的前提下，尽可能记录：
+
+- ticker。
+- provider / source。
+- requested period。
+- actual observed start。
+- actual observed end。
+- number of bars。
+- frequency。
+- currency。
+- adjustment basis。
+- volume unit。
+- input fingerprint。
+- fingerprint algorithm/version。
+- retrieved_at（仅当真实可获得）。
+- calculation name。
+- calculation parameters。
+- actual input field or fields。
+- associated observation/tool call reference。
+
+缺失字段保持 unknown 或 unavailable。
+
+### 8.2 Fingerprint
+
+优先复用 P4-B2.1 已有规范化历史指纹机制。
+
+必须区分：
+
+- 完整 OHLCV snapshot fingerprint。
+- 实际 Close 输入序列 fingerprint。
+- 其他计算输入 fingerprint。
+
+不同 fingerprint scope 不得直接比较并声称一致。
+
+确保：
+
+- 同一规范化输入生成相同 fingerprint。
+- 修改实际输入后 fingerprint 改变。
+- 不同 ticker、窗口及输入范围可以被识别。
+- 不混合不同来源或不同运行。
+- 不因 UI 范围裁剪改变完整历史指纹。
+- 不因记录 provenance 再次请求 Provider。
+
+如果现有指纹机制无法直接复用，明确记录新旧算法及适用范围，不得静默改变已有指纹语义。
+
+### 8.3 存储边界
+
+不要求在每个标量工具中复制完整 OHLCV 数据。
+
+优先保存最小必要 metadata、实际输入 fingerprint 和可靠引用。
+
+如果没有保留完整输入，不得宣称可以完整重放或独立重新计算所有历史工具结果。
+
+Fingerprint 只能用于数据标识及一致性比较，不等于数据真实性证明。
+
+### 8.4 与 P4-B2.1 的兼容性
+
+继续保留报告与图表的独立窗口。
+
+例如：
+
+- Report Max Drawdown：1y。
+- Chart Drawdown：6mo。
+
+不得为了统一数据来源而强制所有工具使用相同窗口。
+
+如果新增 provenance 使实际输入一致性能够被可靠确认，则更新对应展示。
+
+如果只能确认部分信息，继续保留 unconfirmed。
+
+不得通过一次 Mock 审计结果推断所有 Real Provider 快照一致。
+
+## 9. Run Summary
+
+在 Agent Execution 页面顶部显示真实运行摘要。
+
+建议包括：
+
+- Agent Status。
+- Report Status。
+- Total Tool Attempts。
+- Successful Tools。
+- Failed / Timed-out Tools。
+- Unavailable Results。
+- Accepted Observations。
+- Rejected Observations。
+- Measured Run Duration。
+- Termination Reason。
+
+根据现有数据模型选择实际可支持的指标。
+
+注意：
+
+- Tool Success 不等于 Observation Accepted。
+- Agent Finished 不等于 Report Complete。
+- Tool Timeout 不等于底层请求已经停止。
+- 缺失信息显示 N/A。
+- 统计分类及计算定义必须清楚。
+- 不展示没有实际记录的 token usage 或费用估算。
+
+如果模型 API 返回可靠 usage metadata，可以安全展示实际记录；否则本阶段不要求支持 Token Usage。
+
+## 10. Failure Observability
+
+复用已有异常类型与安全错误处理。
+
+覆盖适用情况：
+
+- Missing credential。
+- Invalid ticker。
+- Unsupported market。
+- Provider rate limit。
+- Provider timeout。
+- LLM timeout。
+- Tool execution failure。
+- Invalid observation。
+- Missing financial data。
+- Step limit。
+- Run timeout。
+- Partial report。
+- No-data result。
+
+预执行配置阻断应明确标为 preflight blocked，而不是伪造已启动的 Agent Run。
+
+失败运行应尽可能保留已安全采集的事件及有效观测。
+
+不能因为最终报告失败而删除真实执行历史。
+
+不暴露原始 traceback、敏感路径、凭据、请求头或未经脱敏的异常内容。
+
+保持现有故障注入和 safe termination 语义。
+
+本阶段不解决 END timeout checkpoint unsupported，也不修改既有 Benchmark 可靠性评分。
+
+## 11. UI Integration
+
+保持 P4-B1 深色设计系统与 P4-B2 图表布局。
+
+现有六个分区：
+
+- Overview。
+- Market。
+- Technical。
+- Financials & Valuation。
+- Risk。
+- Sources & Evidence。
+
+新增第七个分区：
+
+- Agent Execution。
+
+Agent Execution 建议布局：
+
+1. Run Summary。
+2. Execution Timeline。
+3. Tool Call Inspector。
+4. Failure / Termination Summary。
+
+Sources & Evidence 增强：
+
+1. Report Metric Evidence。
+2. Observation Reference。
+3. Input Provenance。
+4. Historical Snapshot Fingerprint。
+5. Report vs Chart Calculation Basis。
+6. Unknown / Unconfirmed Information。
+
+优先使用 Streamlit 原生组件及现有可复用组件。
+
+可以增加必要的本地 CSS，但不得加载外部字体、脚本或 CDN。
+
+UI 文本保持英文。
+
+所有动态 HTML 文本必须安全转义。
+
+工具参数和结果默认展示简洁摘要，可通过 expander 查看经过脱敏且长度受限的结构化详情。
+
+不要直接展示完整大型 Provider payload。
+
+不需要新增复杂的 DAG 可视化或 Mermaid 执行图。
+
+如果展示执行关系图，必须由实际记录生成，不能使用固定图形冒充真实运行。
+
+## 12. Session State & Trace Isolation
+
+Trace 必须绑定当前：
+
+- run_id。
+- ticker。
+- mode。
+- provider。
+- research result。
+
+要求：
+
+- 普通 rerun 不重新执行 Agent。
+- 切换标签页不产生新请求。
+- 展开 Tool Inspector 不产生新请求。
+- 修改图表范围不产生新请求。
+- 切换 ticker、mode、provider 后清除旧结果和 Trace。
+- 开始新研究时清除旧 Trace。
+- 失败的新研究不得展示旧成功 Trace。
+- 不同用户 Session 不共享运行记录。
+- 不允许全局可变 Trace Collector 导致跨 Run 污染。
+- 不使用跨用户缓存保存敏感执行信息。
+
+设置合理的 Trace 事件数量、文本长度和 payload 大小边界。
+
+如果发生截断，必须明确显示记录不完整。
+
+不得静默截断后仍宣称 Trace 完整。
+
+本阶段默认只需要当前运行的内存记录，不要求持久化数据库或历史研究管理。
+
+## 13. Security & Redaction
+
+在 Trace 进入 UI 或可序列化结构前执行必要的脱敏和字段限制。
+
+重点检查：
+
+- API Key。
+- Bearer token。
+- Authorization header。
+- Cookie。
+- Password。
+- Secret。
+- Environment variables。
+- Provider credential。
+- 带凭据的 URL。
+- 原始异常字符串。
+- 未经验证的 HTML。
+- 模型原始请求及响应。
+
+禁止记录或展示隐藏 Chain-of-Thought。
+
+可以展示公开的结构化 Tool Call、实际工具参数、结果摘要、执行状态及验证信息。
+
+不得为了 Observability 保存完整模型内部推理或未经限制的 Prompt。
+
+不要仅依赖 UI 最后一步的字符串替换作为安全措施。
+
+优先采用允许字段列表、结构化安全摘要及必要的防御性脱敏。
+
+Trace 不应改变 Agent 原有错误处理、终止行为或金融报告结果。
+
+如果 Trace 采集自身发生异常，应安全降级并明确记录可观测性不完整，不能让无关的展示故障导致业务报告失败。
+
+## 14. 建议模块组织
+
+根据实际架构选择最小、清晰的模块组织。
+
+可以考虑：
+
+- 核心 trace schema / collector 模块。
+- 核心 input provenance 模块。
+- app/ui/trace_adapter.py。
+- app/ui/trace_ui.py。
+- app/ui/evidence_ui.py。
+
+上述路径仅为建议，不要求全部新增。
+
+优先扩展已有模块，避免重复抽象。
+
+核心 Agent 与 Streamlit UI 保持解耦。
+
+核心 Trace 不得依赖 Streamlit 或 Plotly。
+
+保持 CLI、Evaluation、旧 Gradio 入口及非 UI 安装方式的兼容性。
+
+如新增可选字段，检查旧数据结构和已有序列化行为。
+
+不要无必要地修改报告 Schema 或引入破坏性 API 变更。
+
+## 15. 测试要求
+
+增加有实际价值的测试，不追求无意义的测试数量。
+
+### 15.1 Trace Model & Collector
+
+覆盖：
+
+- Run identity。
+- Event ordering。
+- Actual timestamps。
+- Duration measurement。
+- Multiple calls to the same tool。
+- Success / failure / unavailable。
+- Partial execution。
+- Missing metadata。
+- Trace truncation。
+- Run isolation。
+- Late result isolation。
+- Trace failure safe degradation。
+
+时间相关测试尽可能使用可控时钟，不引入新的不稳定 sleep-based 断言。
+
+### 15.2 Tool Execution
+
+覆盖：
+
+- 成功工具调用。
+- 工具失败。
+- 限流。
+- 超时。
+- 无数据。
+- Observation validation failure。
+- Tool call 与 Observation 的可靠关联。
+- 重复工具调用不会覆盖记录。
+
+### 15.3 Input Provenance
+
+覆盖：
+
+- 实际输入 fingerprint。
+- 同输入稳定性。
+- 不同输入区分。
+- 实际日期范围。
+- 不同请求窗口。
+- 缺失币种、复权及成交量单位。
+- Close fingerprint 与 OHLCV fingerprint 的区分。
+- 不增加 Provider 请求。
+- 不修改金融计算结果。
+- P4-B2.1 口径一致性回归。
+
+### 15.4 Security
+
+覆盖：
+
+- API Key redaction。
+- Authorization header redaction。
+- Nested sensitive fields。
+- 带凭据 URL。
+- 不安全异常字符串。
+- HTML escaping。
+- Payload size limits。
+- 不泄露隐藏模型推理。
+- 跨 Run / Session 数据隔离。
+
+### 15.5 Streamlit AppTest
+
+覆盖：
+
+- 默认空状态。
+- Agent Execution 分区。
+- Demo Run Summary。
+- Actual Timeline。
+- Tool Inspector。
+- Evidence references。
+- Partial report。
+- Failure state。
+- Missing credential preflight。
+- 切换 ticker / mode / provider 清除旧 Trace。
+- 普通 rerun 不重新执行。
+- 图表范围切换不增加请求。
+
+### 15.6 Regression
+
+必须保留：
+
+- Agent Workflow 测试。
+- Provider 测试。
+- Financial calculation 测试。
+- Evidence validation 测试。
+- Reporting 测试。
+- Timeout 与 rate limit 测试。
+- P4-A/B1/B2/B2.1 UI 测试。
+- Evaluation 与 Benchmark 测试。
+
+当前完整测试基线为 654 passed。
+
+## 16. 完整验证
+
+使用实际项目虚拟环境。
+
+执行：
+
+1. 新增 Trace 测试。
+2. 新增 Provenance 测试。
+3. Agent / Tool / Provider 定向回归。
+4. Evidence / Reporting 定向回归。
+5. Streamlit AppTest。
+6. 完整 pytest。
+7. P2 Benchmark。
+8. compileall。
+9. git diff --check。
+10. Streamlit 本地启动及 HTTP 健康检查。
+
+建议命令：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider
+
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py \
+  --suite benchmark \
+  --output-dir /tmp/stockmind-p4b3-benchmark
+
+PYTHONPYCACHEPREFIX=/tmp/stockmind-p4b3-pycache \
+  .venv/bin/python -m compileall -q app tests web
+
+git diff --check
+```
+
+P2 Benchmark 已知基线：
+
+- P2-A：Task Completion 12/12。
+- Grounding 12/12。
+- Tool Selection Macro Precision / Recall / F1 = 1.0。
+- P2-B：11 pass / 0 fail / 1 unsupported。
+- Safe Termination：10/10。
+- Recovery：7/8。
+- Safety Violations：0。
+
+对于 Benchmark 间歇超时：
+
+- 如实保留所有失败记录。
+- 检查是否与本阶段新增 Trace 开销相关。
+- 必要时进行有限的定向复查和干净基线对照。
+- 不修改超时预算。
+- 不修改评分标准。
+- 不无限重跑。
+- 不宣称未确认的根因已经解决。
+
+本阶段不承担独立的 Benchmark Stability Audit。
+
+## 17. 实际 Demo Trace 验收
+
+运行一次完整 AAPL Demo。
+
+从实际运行中输出：
+
+- Run ID。
+- Agent Status。
+- Report Status。
+- Actual Tool Call Count。
+- Actual Observation Count。
+- Actual Trace Event Count。
+- Measured Run Duration。
+- Actual Termination Reason。
+- Successful / Failed / Unavailable 分类。
+- 实际工具执行顺序。
+- RSI、MACD、MA、Volatility、Drawdown 的输入 provenance。
+- Report Evidence 与 Observation 的实际关联。
+
+不得使用设计示意图中的示例数量或耗时作为实际结果。
+
+验证 Trace 中的事件、计数和引用可以与本次运行实际记录对照。
+
+如果某项无法获得，明确标为 unavailable。
+
+## 18. 文档同步
+
+必须同步更新以下五份文档：
+
+- README.md。
+- README.zh-CN.md。
+- docs/engineering-notes.md。
+- docs/engineering-notes.zh-CN.md。
+- docs/codex-log.md。
+
+中英文文档保持一致。
+
+README 应准确介绍：
+
+- Agent Execution Workspace。
+- Execution Timeline。
+- Tool Call Inspector。
+- Evidence Chain。
+- Input Provenance。
+- Failure Observability。
+- Demo 与 Real 的区别。
+- 安装及使用方式。
+- 实际限制。
+
+Engineering Notes 应记录：
+
+- 现有 Trace 能力审计。
+- 架构设计。
+- 实际事件采集边界。
+- Trace 生命周期。
+- 计时定义。
+- 状态分类。
+- Evidence 关联方式。
+- Fingerprint scope。
+- 脱敏策略。
+- Session isolation。
+- 性能与存储边界。
+- 实际测试结果。
+- 已知限制。
+
+docs/codex-log.md 必须保留全部历史内容，并追加：
+
+- 本次完整原始 Prompt。
+- 实际执行过程。
+- 设计决策。
+- 修改文件。
+- 测试命令。
+- 所有实际失败。
+- 修复记录。
+- 最终结果。
+- 已知限制。
+
+不得删除、压缩或覆盖历史日志。
+
+不得夸大未实现、未测试或未人工验收的功能。
+
+## 19. 实际仓库同步
+
+所有有效修改必须保留在：
+
+`/Users/luyanran/Downloads/StockMind-AaLu`
+
+如果受写入权限限制使用临时目录：
+
+- 从实际已确认的基线创建安全工作副本。
+- 保留用户已有修改。
+- 不覆盖无关文件。
+- 完成后逐文件同步。
+- 核对实际仓库内容。
+- 在实际仓库完成最终验证。
+
+如果开发过程中发生额度中断，后续恢复时必须优先复用已经完成的修改，不得无理由重新开始。
+
+最终执行：
+
+```bash
+git status --short
+git diff --stat
+git diff --check
+git log -1 --oneline
+```
+
+不自动暂存、commit、push、tag 或 release。
+
+## 20. 人工验收
+
+如果具有真实浏览器能力，可以执行本地视觉和交互检查。
+
+如果没有浏览器能力，明确说明，不得声称完成浏览器视觉验收。
+
+提供实际启动命令：
+
+```bash
+cd /Users/luyanran/Downloads/StockMind-AaLu
+.venv/bin/python -m pip install -e ".[ui]"
+.venv/bin/python -m streamlit run app/ui/streamlit_app.py
+```
+
+人工验收重点：
+
+- AAPL Demo 正常运行。
+- Agent Execution 页面正常显示。
+- Timeline 与实际工具调用对应。
+- Run Summary 数值正确。
+- Tool Inspector 可以展开。
+- Observation 引用真实有效。
+- Sources & Evidence 显示新增 provenance。
+- 1y 与 6mo 指标口径保持明确。
+- Partial report 与 Agent finished 状态正确区分。
+- 切换 ticker / mode / provider 清除旧 Trace。
+- 无 Key Real Mode 继续阻断。
+- 不触发真实金融 API 或付费 LLM。
+- 深色主题及窄屏布局保持可用。
+
+## 21. 最终交付格式
+
+按照以下结构输出：
+
+A. Implementation Status
+
+B. Existing Observability Audit
+
+C. Changed Files
+
+D. Trace Architecture
+
+E. Actual Execution Timeline
+
+F. Tool Call Inspector
+
+G. Evidence Chain
+
+H. Financial Input Provenance
+
+I. Failure & Termination Observability
+
+J. Security & Session Isolation
+
+K. Actual AAPL Demo Trace Results
+
+L. Testing Results
+
+M. Benchmark Results
+
+N. Documentation
+
+O. Known Limitations
+
+P. Manual Review Instructions
+
+Q. Final Git Status
+
+必须明确区分：
+
+- 已实现。
+- 已实际测试。
+- 已人工验收。
+- 尚未实现。
+- 尚未验证。
+- 不支持。
+
+如果部分功能无法可靠实现，说明具体阻碍和剩余工作，不得伪造结果或宣称全部完成。
+
+本阶段不调用真实金融 API 或付费 LLM。
+
+不自动 commit、push、tag 或 release。
+
+完成后等待人工 Review。
+
+### 审计、决策与执行摘要
+
+实际仓库 Downloads，main / e9c8574，工作区干净；P4-B2/B2.1 已提交。
+Documents 路径不存在。创建 `/tmp/stockmind-p4b3-work` 安全副本，记录全部 113 个
+基线文件哈希；不触碰 Git 暂存区、真实 .env、用户数据或外部金融服务。
+
+复用 TraceCollector，详细有界模式仅由 Streamlit 显式启用，保持 Evaluation/旧入口
+事件语义。新增实际模型/工具开始、观测存储/组装器选择、报告开始/失败及取消/终止事件；
+ID 在执行边界分配，支持同名工具和重试分别关联。冻结单调时钟耗时，拒绝跨 Run/关闭后
+迟到写入。API Key/headers/隐藏推理等通过允许列表及结构化摘要在详细采集边界隔离。
+没有把模型内容写入新 Trace。Provider 请求数不推测，保持 N/A。
+
+Assembler 可选审计记录实际字段赋值与观测引用，metadata 中附加关联；报告 Schema、
+金融公式和控制流语义不变。五个历史工具从已取得数据附加 provenance，MA 指纹取实际
+最后 20 个 Close，其余指标取完整输入；保留 1y 与 6mo 独立窗口。不额外请求 Provider。
+P4-B2.1 哈希机制移至无 UI 依赖的核心模块，字节语义不变，明确三个 scope 和算法版本。
+证据链缺失、来源未知、trace 截断时不凭数值推测。第七分区为运行后查看，不宣称流式。
+
+临时工作区真实执行记录：
+- 核心首轮 143 passed（1.05 秒）。
+- UI 首轮 3 failed / 112 passed（12.76 秒）：两项旧六分区/旧缺失 provenance 文案
+  断言和一项旧 MA 窗口断言。按新第七分区与实际指纹链接更新，保留未知链接不得确认、
+  1y/6mo 不强行一致等安全断言。
+- 新 Trace 首轮 24 passed（1.12 秒）。
+- provenance+旧 UI 132 passed（13.69 秒）；Trace+新 UI 34 passed（4.94 秒）。
+- 综合定向 1 failed / 167 passed（17.32 秒）：新增默认/详细模式逐字节对比测试未固定
+  Mock 新闻发布时间；报告/状态一致，工具 JSON 的新闻时间不同。仅补齐测试的
+  Provider datetime 固定时钟，不改变实现；定向复查 1 passed。
+- 后续 Trace+timeout 回归 43 passed（1.40 秒）。最终实际仓库完整验证结果见下方追加。
+
+没有删除或跳过旧测试，没有修改 Benchmark 预算/评分；原有间歇超时记录保留，未声称
+根因已解决。五份文档同步，原始 Prompt 只追加一次，历史日志完整保留。
+
+
+## 2026-12-18 · P4-B3 恢复与最终验收
+
+### 用户完整恢复 Prompt
+
+# StockMind P4-B3 — Interrupted Development Recovery & Final Acceptance
+
+继续此前因 Codex usage limit 中断的 P4-B3 — Agent Observability & Evidence Chain 开发任务。
+
+
+
+本次任务是恢复已有工作、完成实际仓库同步和最终验收，不是重新实现 P4-B3。
+
+## 1. 已知中断状态
+
+实际仓库：
+
+
+
+`/Users/luyanran/Downloads/StockMind-AaLu`
+
+
+
+中断前确认：
+
+- HEAD：`e9c8574`。
+- P4-B2 与 P4-B2.1 已合并提交。
+- 实际仓库当时保持干净。
+- P4-B3 实现及测试修改保存在临时工作副本。
+- 正在核对同步补丁，尚未完成实际仓库同步。
+
+此前已报告：
+
+- 扩展现有 TraceCollector。
+- 在实际调用边界采集事件。
+- 建立工具执行与 Observation 关联。
+- 为历史计算工具增加实际输入 provenance 和 fingerprint。
+- 报告组装器记录实际采用的观测引用。
+- 新增 Agent Execution 第七分区。
+- 完成 Trace 安全、脱敏、取消、迟到结果及会话隔离相关测试。
+
+此前实际 AAPL Demo：
+
+- 15 次工具调用。
+- 15 条 observations。
+- 74 个 trace events。
+- DCF unavailable。
+- Agent status：finished。
+- Report status：partial。
+
+以上仅为此前运行记录，不得作为本次最终验证的替代。
+
+
+
+此前测试记录：
+
+- 核心回归：143 passed。
+- Trace 回归：24 passed。
+- 首轮 UI 回归：112 passed、3 failed。
+- Input Provenance 与 UI 回归：132 passed。
+- Trace 与新增页面测试：34 passed。
+- Trace 不改变报告与工具结果的测试，在固定 Mock 新闻发布时间后通过。
+
+完整保留此前失败、修复及验证记录。
+
+## 2. 恢复已有工作
+
+首先检查实际仓库：
+```lua
+cd /Users/luyanran/Downloads/StockMind-AaLu
+git status --short
+git log -5 --oneline
+git diff --stat
+git diff --check
+```
+
+根据原有会话记录及本地临时目录，找到此前 P4-B3 工作副本、同步补丁及文档草稿。
+
+
+
+确认：
+
+- 工作副本的实际路径。
+- 基线 commit。
+- 已修改及新增文件。
+- 已完成的实现。
+- 已完成的测试。
+- 尚未完成的工作。
+- 实际仓库是否出现新的用户修改。
+
+不得假定临时目录名称。
+
+
+
+不得重新创建整个 P4-B3 实现。
+
+
+
+不得覆盖用户修改。
+
+
+
+不得使用 git reset --hard、git clean 或其他破坏性操作。
+
+
+
+如果临时工作副本不存在，先报告具体情况，不得直接重新开发。
+
+## 3. 核对已有实现
+
+继续遵循原始 P4-B3 Prompt 的全部要求。
+
+
+
+重点检查：
+
+- Trace 事件来自真实执行边界。
+- 实际工具调用与 Observation 的可靠关联。
+- 工具调用次数与 Provider 请求次数明确区分。
+- Run status 与 Report status 独立。
+- 历史计算输入 provenance 来自实际取得的数据。
+- Fingerprint scope 明确。
+- Report Evidence 不通过数值相等或工具名称猜测关联。
+- 不增加 Provider 请求。
+- 不改变金融公式、工具窗口或报告语义。
+- Trace failure 安全降级。
+- 超时、取消及迟到结果隔离。
+- 凭据脱敏及 payload 限制。
+- 不记录隐藏 Chain-of-Thought。
+- Demo Scripted Model 不被描述为自主 LLM。
+- Session State 不发生跨 Run 或跨用户污染。
+- 原有 CLI、Evaluation、Gradio 与 Streamlit 兼容。
+
+如发现真实缺陷，进行最小必要修复并补充回归测试。
+
+
+
+不扩大开发范围。
+
+## 4. 同步实际仓库
+
+将已完成的有效修改安全同步至：
+
+
+
+`/Users/luyanran/Downloads/StockMind-AaLu`
+
+
+
+同步前核对基线和实际仓库差异。
+
+
+
+同步后逐文件核对，确认新增文件、修改文件和文档均已进入实际仓库。
+
+
+
+所有最终测试必须在实际仓库执行，而非仅在临时工作副本执行。
+
+## 5. 最终验证
+
+使用实际仓库的 `.venv`。
+
+
+
+执行：
+
+1. Trace 定向测试。
+2. Input Provenance 定向测试。
+3. Agent、Workflow、Tool、Provider 回归。
+4. Evidence 与 Reporting 回归。
+5. Streamlit AppTest。
+6. 完整 pytest。
+7. P2 Benchmark。
+8. compileall。
+9. git diff --check。
+10. Streamlit 本地启动及 HTTP 健康检查。
+
+主要命令：
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider
+
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py \
+  --suite benchmark \
+  --output-dir /tmp/stockmind-p4b3-benchmark
+
+PYTHONPYCACHEPREFIX=/tmp/stockmind-p4b3-pycache \
+  .venv/bin/python -m compileall -q app tests web
+
+git diff --check
+```
+
+原有完整测试基线为 654 passed。
+
+
+
+Benchmark 基线：
+
+- P2-A Task Completion：12/12。
+- Grounding：12/12。
+- Macro Precision / Recall / F1：1.0。
+- P2-B：11 pass、0 fail、1 unsupported。
+- Safe Termination：10/10。
+- Recovery：7/8。
+- Safety Violations：0。
+
+如果出现间歇超时，保留首次失败记录，进行有限定向复查及必要的基线对照。
+
+
+
+特别检查新增 Trace 采集是否引入额外超时风险。
+
+
+
+不得调整 timeout budget、Evaluation 评分或弱化断言。
+
+
+
+不得无限重跑以获得全绿结果。
+
+## 6. 实际 AAPL Demo 验收
+
+在实际仓库重新执行完整离线 AAPL Demo。
+
+
+
+输出真实：
+
+- Run ID。
+- Agent Status。
+- Report Status。
+- Tool Attempts。
+- Tool Success / Failure / Unavailable。
+- Observation Count。
+- Trace Event Count。
+- Measured Run Duration。
+- Termination Reason。
+- 实际工具执行顺序。
+- 实际 Evidence references。
+- MA、RSI、MACD、Volatility、Drawdown 的输入 provenance。
+- 报告与图表的 1y / 6mo 计算口径。
+
+不得直接复制此前 15 tools、15 observations、74 events 作为本次结果。
+
+
+
+缺失信息保持 unavailable。
+
+
+
+不调用真实金融 API 或付费 LLM。
+
+## 7. 文档最终同步
+
+必须完成以下五份文档：
+
+- README.md
+- README.zh-CN.md
+- docs/engineering-notes.md
+- docs/engineering-notes.zh-CN.md
+- docs/codex-log.md
+
+优先复用此前已完成的文档草稿。
+
+
+
+中英文文档保持一致。
+
+
+
+docs/codex-log.md 必须完整保留历史，并追加：
+
+- 完整原始 P4-B3 Prompt。
+- 本次恢复 Prompt。
+- 中断前实际开发过程。
+- 恢复过程。
+- 实际修改文件。
+- 架构与设计决策。
+- 测试命令及结果。
+- 全部实际失败和修复记录。
+- 最终 Demo Trace 结果。
+- 已知限制。
+
+如果原始 Prompt 已完整记录，不重复追加。
+
+
+
+不得删除、覆盖或压缩历史日志。
+
+
+
+不得虚构测试结果或人工验收结果。
+
+## 8. 人工验收准备
+
+提供实际 Streamlit 启动命令。
+
+
+
+检查：
+
+- Agent Execution 第七分区。
+- Run Summary。
+- Actual Execution Timeline。
+- Tool Call Inspector。
+- Evidence Chain。
+- Financial Input Provenance。
+- Partial Report 与 Agent Finished 状态区分。
+- 旧图表及 Trace 清理。
+- 无 Key Real Mode 阻断。
+- 原有金融图表和报告功能。
+
+如果没有真实浏览器能力，明确标记浏览器人工验收尚未完成。
+
+
+
+HTTP 200 与 AppTest 不等同于视觉验收。
+
+## 9. 最终交付
+
+按照原始 P4-B3 Prompt 的 A–Q 结构完整输出最终报告。
+
+
+
+特别说明：
+
+- 中断前修改是否完整保留。
+- 实际仓库同步是否完成。
+- 最终完整 pytest 结果。
+- Benchmark 结果。
+- 实际 Demo Trace 结果。
+- 新增 Trace 的安全与性能限制。
+- 五份文档同步状态。
+- 尚未完成的人工验收。
+
+最后执行：
+```lua
+git status --short
+git diff --stat
+git diff --check
+git log -1 --oneline
+```
+
+不自动暂存、commit、push、tag 或 release。
+
+
+
+不进入 P4-C、P5 或真实 LLM E2E。
+
+
+
+完成后等待用户人工 Review。
+
+
+### 恢复过程与最小修复
+
+开始时实际仓库仍为 `main / e9c8574396cd687c0bac052d789daa89be4c3634`，
+`git status --short`、`git diff --stat`、`git diff --check` 均无输出。未发现新的用户修改。
+`/tmp/stockmind-p4b3-work` 只剩 `.venv` 符号链接；原补丁、基线清单、文档草稿及测试
+日志已不在原路径。没有据此推测删除原因，也没有重新设计或重新编写 P4-B3。
+
+已先向用户说明现场缺失。只读检查临时目录、实际仓库、常见本地副本位置、Git stash
+和 worktree 后，找到本会话 2026-12-03 的公开工具调用记录。提取 25 条原工具输入，
+逐项检查其中 30 个文件写入/修改块，基于同一 HEAD 的 113 个文件恢复既有实现。
+没有重放历史测试或服务启动；历史结果仍明确作为历史记录。恢复补丁为 173,523 字节，
+与中断前记录一致，涉及同样 26 个文件。`git apply --check` 通过后同步实际仓库，
+逐文件比较与恢复副本相同，未涉及的基线文件哈希未变。原 Codex 日志 280,401 字节
+前缀完整保留；原始 P4-B3 Prompt 已恢复至上一条记录，本条只追加恢复 Prompt。
+
+实际仓库首轮定向回归 543 passed（27.30 秒）。复核发现两项局限于新 Trace/展示的缺陷：
+
+1. 工具执行器已记录失败，结果收集分支又错误新增 `tool_rejected`；该分支使用了
+   请求循环结束后的 request_id，可能关联最后一个请求。新增混合成功/失败回归先
+   得到 1 failed（0.48 秒）：两次实际调用产生三条 Inspector 记录。仅移除重复事件，
+   保留执行器失败记录、原错误处理和真正的请求拒绝事件；加强既有六类错误测试的
+   记录数量/分类断言。修复后定向 544 passed（20.62 秒），完整 709 passed（39.69 秒）。
+2. 补充工具字段（例如未进入报告 Schema 的 MA）中的 NaN 被安全序列化为 null，
+   但证据行仍可能标为 linked。用现有离线路径确认后，新增 NaN、Inf、布尔、非数值
+   四种回归：修复前 4 failed / 31 deselected（0.61 秒）。在 Trace Adapter 复用
+   `finite_number()`，非有限或非数值保持 null / unconfirmed，真实 observation 引用
+   仍保留供审计。正常缺失值保持 unavailable。没有修改计算公式、报告内容或验证标准。
+
+最终新增测试集合 59 passed（6.60 秒）；最终完整 pytest 713 passed（41.03 秒），
+0 failed、0 skipped。以上执行均在实际仓库使用现有 `.venv`；没有删除、跳过或弱化
+旧测试。下面继续记录实际 Benchmark、AAPL Demo、健康检查及最终文件核对。
+
+### 实际修改文件
+
+- `README.md`（修改）
+- `README.zh-CN.md`（修改）
+- `app/agents/react_agent.py`（修改）
+- `app/graph/workflow.py`（修改）
+- `app/observability/safety.py`（新增）
+- `app/observability/tracing.py`（修改）
+- `app/reporting/assembler.py`（修改）
+- `app/tools/base.py`（修改）
+- `app/tools/provenance.py`（新增）
+- `app/tools/technical.py`（修改）
+- `app/ui/adapter.py`（修改）
+- `app/ui/chart_data.py`（修改）
+- `app/ui/chart_ui.py`（修改）
+- `app/ui/consistency.py`（修改）
+- `app/ui/streamlit_app.py`（修改）
+- `app/ui/trace_adapter.py`（新增）
+- `app/ui/trace_ui.py`（新增）
+- `docs/codex-log.md`（修改）
+- `docs/engineering-notes.md`（修改）
+- `docs/engineering-notes.zh-CN.md`（修改）
+- `tests/test_chart_consistency.py`（修改）
+- `tests/test_input_provenance.py`（新增）
+- `tests/test_observability.py`（新增）
+- `tests/test_streamlit_charts.py`（修改）
+- `tests/test_streamlit_trace.py`（新增）
+- `tests/test_streamlit_ui.py`（修改）
+
+共 26 个文件（19 个已有文件、7 个新增文件），不含本地临时验收产物。
+README 两种语言介绍第七分区及边界；Engineering Notes 两种语言记录事件、引用、
+指纹范围、安全和验证；本日志保留此前历史及本阶段两个完整 Prompt。
+
+### 实际命令与结果
+
+下面均在 `/Users/luyanran/Downloads/StockMind-AaLu` 执行，工作区源码与恢复副本核对。
+复用已有 Python 3.12.8 / pytest 9.2.0 / Streamlit 1.67.0 / Plotly 6.9.0，未安装依赖。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_observability.py tests/test_input_provenance.py tests/test_streamlit_trace.py tests/test_workflow.py tests/test_finalize.py tests/test_phase3.py tests/test_reliability_hardening.py tests/test_tools.py tests/test_phase2_tools.py tests/test_provider_compatibility.py tests/test_akshare_provider.py tests/test_analysis.py tests/test_valuation_integrity.py tests/test_report_schema.py tests/test_ui_adapter.py tests/test_streamlit_ui.py tests/test_streamlit_charts.py tests/test_chart_consistency.py tests/test_chart_data.py tests/test_charts.py tests/test_ui_presentation.py -v -p no:cacheprovider
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_observability.py::test_failed_execution_is_not_duplicated_as_another_request_rejection -v -p no:cacheprovider
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_observability.py -k invalid_supplementary -v -p no:cacheprovider
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_observability.py tests/test_input_provenance.py tests/test_streamlit_trace.py -v -p no:cacheprovider
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4b3-benchmark
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python /tmp/stockmind-p4b3-run-demo.py
+PYTHONPYCACHEPREFIX=/tmp/stockmind-p4b3-pycache .venv/bin/python -m compileall -q app tests web
+git diff --check
+```
+
+对应 pytest 的失败/修复/最终结果已在上方按真实时间顺序记录。最终 Trace 35、
+Input Provenance 18、Trace AppTest 6，共 59 个新增测试通过；完整集 713 passed，
+0 failed、0 skipped。完整两轮分别保留于 `/tmp/stockmind-p4b3-final-pytest.log` 和
+`/tmp/stockmind-p4b3-final-pytest-fixed.log`；两次修复前失败分别保留于
+`/tmp/stockmind-p4b3-recovery-regression-red.log` 与
+`/tmp/stockmind-p4b3-evidence-regression-red.log`。临时记录可能被系统或用户清理，
+本日志中的执行摘要不依赖这些文件长期存在。
+
+Benchmark 首次且仅一次执行：`completed_with_unsupported`。P2-A 完成 12/12、
+grounding 12/12、macro precision/recall/F1 均 1.0；P2-B 为 11 pass、0 fail、
+1 unsupported，安全终止 10/10=100%、恢复 7/8=87.5%、Safety Violations 0。
+Unsupported END checkpoint 恢复继续计入恢复率分母，本次没有意外间歇失败，不进行
+额外重跑，也不宣称此前根因已解决。详细采集仅 UI 启用，Evaluation 保留旧事件模式；
+因此本次 Benchmark 不能当作详细 Trace 的负载性能保证。JSON 与 Markdown：
+`/tmp/stockmind-p4b3-benchmark/evaluation-results.json`、
+`/tmp/stockmind-p4b3-benchmark/evaluation-report.md`，不提交 Git。
+
+compileall 退出码 0；git diff --check 无空白错误。健康检查命令：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m streamlit run app/ui/streamlit_app.py --server.address 127.0.0.1 --server.port 8511 --server.headless true --browser.gatherUsageStats false
+curl --fail --silent --show-error --output /tmp/stockmind-p4b3-health.txt --write-out 'health_http=%{http_code}\n' http://127.0.0.1:8511/_stcore/health --next --fail --silent --show-error --output /tmp/stockmind-p4b3-index.html --write-out 'index_http=%{http_code}\n' http://127.0.0.1:8511/
+```
+
+第一次启动因沙箱端口绑定权限 `PermissionError` 退出；按权限机制获准后，同一命令
+成功启动。健康检查 200 / `ok`，首页 200。只停止本次创建的服务，没有关闭用户已有
+服务。没有浏览器交互工具，HTTP 与 AppTest 不代表视觉、窄屏或人工交互验收完成。
+
+### 本次实际 AAPL Demo
+
+在实际仓库运行原 UI Adapter + Scripted Model + Mock Provider + LangGraph；临时验收
+脚本禁用真实模型/Provider 工厂与 socket 连接，并将 Trace 引用与真实 State 对照。
+以下是本次新运行，不复制中断前数据；结果文件位于 `/tmp/stockmind-p4b3-demo/`：
+`trace.json`、`summary.json`、`report.json`、`report.md`。临时产物未提交。
+
+```json
+{
+  "run_id": "9f7e5ed483a3",
+  "agent_status": "finished",
+  "report_status": "partial",
+  "duration_ms": 37.34883316792548,
+  "termination_reason": "finished",
+  "counts": {
+    "tool_attempts": 15,
+    "successful_tools": 15,
+    "failed_tools": 0,
+    "timed_out_tools": 0,
+    "rejected_requests": 0,
+    "skipped_requests": 0,
+    "unavailable_results": 1,
+    "observation_count": 15,
+    "selected_observations": 15,
+    "rejected_observations": 0,
+    "model_invocations": 5,
+    "provider_requests": null,
+    "trace_events": 74
+  },
+  "incomplete": false,
+  "evidence_checks": {
+    "report_schema": true,
+    "ticker_matches_request": true,
+    "finite_numbers": true,
+    "metrics_match_observations": true,
+    "content_matches_assembler": true
+  }
+}
+```
+
+实际工具请求开始顺序（并发完成顺序另在 Trace 中记录）：
+
+1. `get_historical_prices`
+2. `search_company_news`
+3. `get_stock_price`
+4. `get_income_statement`
+5. `get_cash_flow`
+6. `get_balance_sheet`
+7. `calculate_pe`
+8. `calculate_ev_ebitda`
+9. `calculate_fcf_yield`
+10. `calculate_dcf`
+11. `calculate_ma`
+12. `calculate_rsi`
+13. `calculate_macd`
+14. `calculate_volatility`
+15. `calculate_drawdown`
+
+五个历史计算工具实际输入 provenance（Mock 合成数据，不是实际市场行情）：
+
+```json
+{
+  "calculate_ma": {
+    "status": "recorded",
+    "ticker": "AAPL",
+    "source": "mock",
+    "requested_period": "3mo",
+    "observed_period": "3mo",
+    "requested_frequency": "1d",
+    "frequency": "1d",
+    "observed_start": "2026-09-20",
+    "observed_end": "2026-12-18",
+    "bar_count": 90,
+    "currency": null,
+    "adjustment_basis": null,
+    "volume_unit": null,
+    "retrieved_at": "2026-12-18T11:04:36.174502+00:00",
+    "fingerprint_algorithm": "stockmind-history-v1",
+    "snapshot_scope": "ordered-date-OHLCV",
+    "snapshot_sha256": "decc03780238651f4885da826b17733d47f7645edc099dc079e43e8d23dd7e78",
+    "history_close_scope": "ordered-date-close-full-history",
+    "history_close_sha256": "b4abd6323f258e4166d2c306d6b6c50ff7ec70a132b6cbcd3fc89c59af827768",
+    "input_scope": "ordered-date-close-calculation-input",
+    "input_sha256": "247d2d9d50feb6516ed08ddb192577feadd24d93766d0a6d08947d14a57c6455",
+    "input_start": "2026-11-29",
+    "input_end": "2026-12-18",
+    "input_count": 20,
+    "input_fields": [
+      "close"
+    ],
+    "calculation": "moving_average",
+    "parameters": {
+      "window": 20
+    },
+    "input_order": "provider order",
+    "bars_retained": false
+  },
+  "calculate_rsi": {
+    "status": "recorded",
+    "ticker": "AAPL",
+    "source": "mock",
+    "requested_period": "6mo",
+    "observed_period": "6mo",
+    "requested_frequency": "1d",
+    "frequency": "1d",
+    "observed_start": "2026-06-22",
+    "observed_end": "2026-12-18",
+    "bar_count": 180,
+    "currency": null,
+    "adjustment_basis": null,
+    "volume_unit": null,
+    "retrieved_at": "2026-12-18T11:04:36.176068+00:00",
+    "fingerprint_algorithm": "stockmind-history-v1",
+    "snapshot_scope": "ordered-date-OHLCV",
+    "snapshot_sha256": "1a66e80792fa8259fd5abb55a69fc34ec879d1a734f127acaec9cbb5c8e3dc9a",
+    "history_close_scope": "ordered-date-close-full-history",
+    "history_close_sha256": "4b274aedc1dc898706427bc2b9ccbb85e3eb5b1a82809b1c77d34d27b1d0d897",
+    "input_scope": "ordered-date-close-calculation-input",
+    "input_sha256": "4b274aedc1dc898706427bc2b9ccbb85e3eb5b1a82809b1c77d34d27b1d0d897",
+    "input_start": "2026-06-22",
+    "input_end": "2026-12-18",
+    "input_count": 180,
+    "input_fields": [
+      "close"
+    ],
+    "calculation": "rsi",
+    "parameters": {
+      "window": 14,
+      "smoothing": "Wilder"
+    },
+    "input_order": "provider order",
+    "bars_retained": false
+  },
+  "calculate_macd": {
+    "status": "recorded",
+    "ticker": "AAPL",
+    "source": "mock",
+    "requested_period": "6mo",
+    "observed_period": "6mo",
+    "requested_frequency": "1d",
+    "frequency": "1d",
+    "observed_start": "2026-06-22",
+    "observed_end": "2026-12-18",
+    "bar_count": 180,
+    "currency": null,
+    "adjustment_basis": null,
+    "volume_unit": null,
+    "retrieved_at": "2026-12-18T11:04:36.178201+00:00",
+    "fingerprint_algorithm": "stockmind-history-v1",
+    "snapshot_scope": "ordered-date-OHLCV",
+    "snapshot_sha256": "1a66e80792fa8259fd5abb55a69fc34ec879d1a734f127acaec9cbb5c8e3dc9a",
+    "history_close_scope": "ordered-date-close-full-history",
+    "history_close_sha256": "4b274aedc1dc898706427bc2b9ccbb85e3eb5b1a82809b1c77d34d27b1d0d897",
+    "input_scope": "ordered-date-close-calculation-input",
+    "input_sha256": "4b274aedc1dc898706427bc2b9ccbb85e3eb5b1a82809b1c77d34d27b1d0d897",
+    "input_start": "2026-06-22",
+    "input_end": "2026-12-18",
+    "input_count": 180,
+    "input_fields": [
+      "close"
+    ],
+    "calculation": "macd",
+    "parameters": {
+      "fast": 12,
+      "slow": 26,
+      "signal": 9,
+      "initialization": "first-price EMA"
+    },
+    "input_order": "provider order",
+    "bars_retained": false
+  },
+  "calculate_volatility": {
+    "status": "recorded",
+    "ticker": "AAPL",
+    "source": "mock",
+    "requested_period": "1y",
+    "observed_period": "1y",
+    "requested_frequency": "1d",
+    "frequency": "1d",
+    "observed_start": "2025-12-19",
+    "observed_end": "2026-12-18",
+    "bar_count": 365,
+    "currency": null,
+    "adjustment_basis": null,
+    "volume_unit": null,
+    "retrieved_at": "2026-12-18T11:04:36.180163+00:00",
+    "fingerprint_algorithm": "stockmind-history-v1",
+    "snapshot_scope": "ordered-date-OHLCV",
+    "snapshot_sha256": "839329448685272bdeb2072311ad513130f7b13f0ba1fc6d1e3ba33aeab2119e",
+    "history_close_scope": "ordered-date-close-full-history",
+    "history_close_sha256": "209bc7084f26c5bece82e905c536be6c7ee2894d3c08635cddec9befd7dfc32c",
+    "input_scope": "ordered-date-close-calculation-input",
+    "input_sha256": "209bc7084f26c5bece82e905c536be6c7ee2894d3c08635cddec9befd7dfc32c",
+    "input_start": "2025-12-19",
+    "input_end": "2026-12-18",
+    "input_count": 365,
+    "input_fields": [
+      "close"
+    ],
+    "calculation": "annualized_volatility",
+    "parameters": {
+      "annualization": 252,
+      "returns": "simple",
+      "ddof": 1
+    },
+    "input_order": "provider order",
+    "bars_retained": false
+  },
+  "calculate_drawdown": {
+    "status": "recorded",
+    "ticker": "AAPL",
+    "source": "mock",
+    "requested_period": "1y",
+    "observed_period": "1y",
+    "requested_frequency": "1d",
+    "frequency": "1d",
+    "observed_start": "2025-12-19",
+    "observed_end": "2026-12-18",
+    "bar_count": 365,
+    "currency": null,
+    "adjustment_basis": null,
+    "volume_unit": null,
+    "retrieved_at": "2026-12-18T11:04:36.183209+00:00",
+    "fingerprint_algorithm": "stockmind-history-v1",
+    "snapshot_scope": "ordered-date-OHLCV",
+    "snapshot_sha256": "839329448685272bdeb2072311ad513130f7b13f0ba1fc6d1e3ba33aeab2119e",
+    "history_close_scope": "ordered-date-close-full-history",
+    "history_close_sha256": "209bc7084f26c5bece82e905c536be6c7ee2894d3c08635cddec9befd7dfc32c",
+    "input_scope": "ordered-date-close-calculation-input",
+    "input_sha256": "209bc7084f26c5bece82e905c536be6c7ee2894d3c08635cddec9befd7dfc32c",
+    "input_start": "2025-12-19",
+    "input_end": "2026-12-18",
+    "input_count": 365,
+    "input_fields": [
+      "close"
+    ],
+    "calculation": "drawdown",
+    "parameters": {
+      "peak": "running Close maximum"
+    },
+    "input_order": "provider order",
+    "bars_retained": false
+  }
+}
+```
+
+| 报告/观测字段 | 实际 Observation reference | 实际 Execution ID | 状态 |
+| --- | --- | --- | --- |
+| `key_metrics.price` | `observations[2]:get_stock_price` | `9f7e5ed483a3:step:2:request:0:attempt:1` | linked |
+| `key_metrics.change` | `observations[0]:get_historical_prices` | `9f7e5ed483a3:step:1:request:0:attempt:1` | linked |
+| `key_metrics.revenue` | `observations[3]:get_income_statement` | `9f7e5ed483a3:step:2:request:1:attempt:1` | linked |
+| `key_metrics.net_income` | `observations[3]:get_income_statement` | `9f7e5ed483a3:step:2:request:1:attempt:1` | linked |
+| `key_metrics.ebitda` | `observations[3]:get_income_statement` | `9f7e5ed483a3:step:2:request:1:attempt:1` | linked |
+| `key_metrics.eps` | `observations[3]:get_income_statement` | `9f7e5ed483a3:step:2:request:1:attempt:1` | linked |
+| `key_metrics.free_cash_flow` | `observations[4]:get_cash_flow` | `9f7e5ed483a3:step:2:request:2:attempt:1` | linked |
+| `key_metrics.total_debt` | `observations[5]:get_balance_sheet` | `9f7e5ed483a3:step:2:request:3:attempt:1` | linked |
+| `key_metrics.cash` | `observations[5]:get_balance_sheet` | `9f7e5ed483a3:step:2:request:3:attempt:1` | linked |
+| `key_metrics.pe` | `observations[6]:calculate_pe` | `9f7e5ed483a3:step:3:request:0:attempt:1` | linked |
+| `key_metrics.ev_ebitda` | `observations[7]:calculate_ev_ebitda` | `9f7e5ed483a3:step:3:request:1:attempt:1` | linked |
+| `key_metrics.fcf_yield` | `observations[8]:calculate_fcf_yield` | `9f7e5ed483a3:step:3:request:2:attempt:1` | linked |
+| `key_metrics.rsi` | `observations[11]:calculate_rsi` | `9f7e5ed483a3:step:4:request:1:attempt:1` | linked |
+| `key_metrics.annualized_volatility` | `observations[13]:calculate_volatility` | `9f7e5ed483a3:step:4:request:3:attempt:1` | linked |
+| `key_metrics.max_drawdown` | `observations[14]:calculate_drawdown` | `9f7e5ed483a3:step:4:request:4:attempt:1` | linked |
+| `key_metrics.dcf_intrinsic_value` | `observations[9]:calculate_dcf` | `9f7e5ed483a3:step:3:request:3:attempt:1` | unavailable |
+| `tool.calculate_ma.value` | `observations[10]:calculate_ma` | `9f7e5ed483a3:step:4:request:0:attempt:1` | linked |
+| `tool.calculate_macd.value.macd` | `observations[12]:calculate_macd` | `9f7e5ed483a3:step:4:request:2:attempt:1` | linked |
+| `tool.calculate_macd.value.signal` | `observations[12]:calculate_macd` | `9f7e5ed483a3:step:4:request:2:attempt:1` | linked |
+| `tool.calculate_macd.value.histogram` | `observations[12]:calculate_macd` | `9f7e5ed483a3:step:4:request:2:attempt:1` | linked |
+| `tool.calculate_drawdown.value.current_drawdown` | `observations[14]:calculate_drawdown` | `9f7e5ed483a3:step:4:request:4:attempt:1` | linked |
+
+DCF unavailable；15 次“成功”指工具正常返回，并非 15 项金融结论全部可用。5 次模型
+调用均为 scripted，不是自主 LLM 决策。Provider 请求总数保持 N/A；仅验收脚本额外
+记录了六次 Mock history 获取，证据/图表对照没有额外取数。该测量不是性能 benchmark。
+报告 1y 最大回撤 29.9275%，图表 6mo 回撤幅度 26.4423%，没有强行统一窗口或公式。
+MA 最后 20 个 Close、RSI/MACD 的 180 个 Close 在本次 Demo 与图表输入匹配；价格与
+历史收盘的同一时点仍 unconfirmed，货币/复权/成交量单位缺失仍为 unknown。
+
+一条只读诊断命令初次遍历所有 input_provenance 时把财务期间元数据也当成历史元数据，
+触发 `KeyError: requested_period`。限定五个历史工具后读保存 JSON 成功，没有更改
+业务代码或再次执行研究；上述 Demo 运行本身成功。
+
+### 兼容性、已知限制与后续人工检查
+
+新增 Trace 字段为可选，详细事件由 UI 显式启用，旧 CLI/Gradio/Evaluation 入口保持
+旧事件语义；公开工具 JSON 新增 input_provenance。严格拒绝额外字段的外部消费者
+可能需要适配。未更改金融公式、Provider、报告 Schema、工具窗口、Evaluation 评分/
+预算、依赖或真实 .env。旧可选原始 Trace 日志不在本次新 UI 脱敏模式保护范围内。
+
+哈希与安全摘要有有界 CPU/内存开销，未评估真实 Provider/LLM、长任务或并发负载；
+不能用一次离线成功声称历史 Benchmark 间歇超时已解决。没有底层 Provider 请求计数、
+Token/费用、实时流式 Trace、持久化/历史运行 UI 或完整标量历史重放。异步取消不保证
+已经运行的同步 Provider 请求被强制停止；记录与结果隔离已有测试。END timeout
+checkpoint 恢复继续 unsupported。P3-E 与 A 股历史真实验收仍未完成。
+
+人工启动：在实际仓库运行 `.venv/bin/python -m streamlit run app/ui/streamlit_app.py`。
+检查 AAPL Demo、第七分区、真实计数/顺序/引用、工具展开与 Sources & Evidence、1y/6mo
+口径、Agent finished / report partial、切换 ticker/mode/provider 清理旧图表与 Trace、
+普通 rerun/图表范围不重复执行、无 Key Real 阻断及窄屏/深色可读性。
+没有进行 commit、push、暂存、tag、release；未进入 P4-C、P5 或真实 LLM E2E。
+
+### 中断前测试命令的恢复记录
+
+以下命令来自 2026-12-03 的公开工具输入，结果见上一次阶段记录；本次没有重新执行这些历史命令来冒充原结果。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_workflow.py tests/test_finalize.py tests/test_phase3.py tests/test_reliability_hardening.py tests/test_phase2_tools.py tests/test_chart_data.py -v -p no:cacheprovider > /tmp/stockmind-p4b3-core-first.log 2>&1
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_ui_adapter.py tests/test_streamlit_ui.py tests/test_streamlit_charts.py tests/test_chart_consistency.py -v -p no:cacheprovider > /tmp/stockmind-p4b3-ui-first.log 2>&1
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_observability.py -v -p no:cacheprovider > /tmp/stockmind-p4b3-trace-first.log 2>&1
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_input_provenance.py tests/test_chart_consistency.py tests/test_ui_adapter.py tests/test_streamlit_ui.py tests/test_streamlit_charts.py -v -p no:cacheprovider > /tmp/stockmind-p4b3-ui-provenance.log 2>&1
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_observability.py tests/test_streamlit_trace.py -v -p no:cacheprovider > /tmp/stockmind-p4b3-trace-ui.log 2>&1
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_observability.py tests/test_input_provenance.py tests/test_streamlit_trace.py tests/test_ui_adapter.py tests/test_streamlit_ui.py tests/test_streamlit_charts.py tests/test_chart_consistency.py -v -p no:cacheprovider > /tmp/stockmind-p4b3-targeted-final-stage.log 2>&1
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_observability.py::test_detail_mode_preserves_report_and_tool_behavior -v -p no:cacheprovider > /tmp/stockmind-p4b3-clock-fix.log 2>&1
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_observability.py tests/test_phase3.py -v -p no:cacheprovider > /tmp/stockmind-p4b3-pre-sync.log 2>&1
+```

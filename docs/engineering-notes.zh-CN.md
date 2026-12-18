@@ -4,6 +4,209 @@
 
 本页保留面向贡献者的实现细节，避免项目主页变成开发记录。
 
+## Agent 可观测性与证据链（P4-B3）
+
+2026-12-03 开始，2026-12-18 恢复并验证。main / `e9c8574` 基线干净，P4-B2 与 P4-B2.1 已提交。本节更新当前
+provenance/UI 能力，旧章节和开发日志保留各自当时结果。本阶段没有真实金融 API 或
+付费模型请求；会话中没有可用浏览器交互工具。
+
+### 现有能力审计与最小改动
+
+已有 `TraceCollector` 记录运行起止、模型步骤完成、工具尝试/结果、去重和 Finalize，
+提供 UTC 时间、单调时钟耗时及可选 JSONL。缺少调用开始、逐次执行 ID、观测关联和
+输入历史；`total_latency_ms()` 在结束后仍继续增长。State 已包含 observations/errors，
+报告验证会将输出与确定性组装结果对照。旧 UI 只保存工具名，标量输入没有保留指纹。
+
+本轮扩展同一个 Collector，Streamlit 显式使用 `detailed=True`。默认 CLI/Gradio/
+Evaluation 的事件顺序与尝试计数语义保持不变，新增开始/选择事件只进入详细模式，
+没有第二套 tracing 后端、SaaS、依赖或 UI 磁盘日志。旧可选原始日志不会被此模式追溯
+脱敏，也不会导出到新工作区。
+
+必要核心修改仅为已有边界的埋点、可选 assembler 审计信息、工具结果的新增 provenance
+字段及结束时间冻结。路由、重试、deadline、金融公式和报告 Schema 均不变。采集失败
+设置 incomplete，不能破坏报告或吞掉 `CancelledError`。固定时钟对比默认/详细模式，
+验证报告、工具结果和终止行为相同。
+
+### 生命周期、ID、事件和计时
+
+`StockMindAgent.arun` 启动 Collector；详细模式将真实 ID 写入 `metadata.trace_run_id`，
+UI result/chart 使用该 ID。事件 ID/序号在采集时分配；实际安排的请求使用 run/step/序号
+生成执行键，重试追加 attempt 后缀，不依赖可能重复的模型 Tool Call ID。
+保留并发完成的实际顺序；observations 仍按原 Workflow 请求顺序保存，并附上成功
+attempt ID 与原 Call ID。
+
+实际边界：`run_start`；`model_start` 和原有 `agent_step` 完成/失败；`tool_start`
+和 `tool_call` 完成/失败；实际超时/取消；`tool_rejected`、`tool_skipped`、
+`tool_not_started`；收集后的 `observation_recorded`；`assembly_start`；原有组装器
+选择位置的 `observation_selected/rejected`；必要时 `assembly_failed`；`finalize`；
+`run_end`、`run_failed` 或 `run_cancelled`。不记录模型文本、隐藏推理或虚构规划。
+观测 selected 表示**组装器选择**，不是独立市场验证。UI 继续经过原有报告一致性验证后
+才显示已确认的报告关联；拒绝或不完整的链接保持 unconfirmed。
+
+耗时使用 `perf_counter`，UTC 时间表示实际记录边界。Run duration 在 Collector 关闭时
+冻结，不取渲染时间、不累加并发工具耗时；没有实测耗时的开始/拒绝事件显示 N/A。
+模型次数由明确的调用开始事件统计，不用总事件数或迭代上限推测。无 Key 的 preflight
+不产生 Run。
+
+关闭后的 Collector 拒绝迟到写入，预期 Run ID 防止旧运行在复用后写入或关闭新运行。
+同步 Provider 在线程中执行时，timeout/取消不能保证强制停止底层工作；迟到返回不能
+被已取消的 await 保存，也不能挂到新 Run。不为重建 Trace 重新取数。END timeout
+checkpoint 仍不支持恢复。本轮为运行后查看，不是流式监控、恢复 UI 或持久化 Trace。
+
+### 证据链与输入 provenance
+
+Assembler 可选审计在实际赋值处记录所选 observation 索引；`metadata.report_evidence`
+保存选择引用及明确的 metric/payload-path 对应关系，不改变报告 Schema。UI 必须匹配
+run ID、观测引用和 execution ID，并通过现有报告校验及 ticker/source 检查；不能凭
+数值相同、工具名相似或时间接近猜关联。旧 State 缺少 ID 时保持 unconfirmed。
+MA/MACD/当前回撤的 `tool.*` 项是已有工具观测，不是假造的新报告字段；缺失指标仍为
+unavailable。财务/估值输入沿用既有来源和期间元数据。
+
+五个历史标量工具直接从已经取得的历史结果附加 provenance：实际 ticker/source、
+请求与返回 period、请求/观测 frequency、实际起止日期和条数、取数时间、计算名称、
+参数、消费字段、输入范围及哈希。历史契约未提供货币/复权/成交量单位，继续 unknown。
+不复制完整 bars；采集异常仅返回 provenance unavailable，不改变计算结果或再次请求。
+
+旧图表哈希函数移至 `app/tools/provenance.py`，UI 继续导出同名函数。
+`stockmind-history-v1` 保留 P4-B2.1 字节语义：按输入顺序、紧凑且键排序的 JSON、
+SHA-256，不含取数时间。明确区分三个 scope：
+
+- `ordered-date-OHLCV`：完整取得快照 `snapshot_sha256`。
+- `ordered-date-close-full-history`：全部取得日期/Close，`history_close_sha256`。
+- `ordered-date-close-calculation-input`：实际消费日期/Close，`input_sha256`。
+
+MA20 取 3mo 历史的最后 20 个 Close；RSI14、MACD 12/26/9、波动率、回撤使用各自完整
+历史。图表先计算再裁剪，交互不改变完整历史哈希。工具保持 Provider 输入顺序，图表
+沿用已有日期排序。必须有真实执行链接，且身份、来源、算法、scope、参数及哈希吻合，
+才能确认 Close 计算输入相同。Close 哈希相同不意味着 OHLCV 快照相同。
+报告 1y/图表 6mo 回撤仍独立披露。指纹仅标识数据，不证明真实性；未保留标量输入 bars，
+不宣称完整重放或独立复算全部历史结果。
+
+### UI、分类、安全与容量限制
+
+新增第七分区 **Agent Execution**：Run Summary、顺序 Timeline、逐次 Tool Inspector、
+失败/终止摘要；**Sources & Evidence** 增加指标链接与输入来源。报告失败时保留当前实际
+执行记录；preflight 阻断不伪造 Run/Timeline。UI 为英文，使用原生 Streamlit 组件与现有
+转义的深色组件。
+
+统计基于保留事件：Tool Attempts 是实际开始的调用，包含 Schema 校验和重试；成功只
+表示返回，不表示证据有效；unavailable 是返回工具的子集，不属于异常。失败、超时、
+拒绝和跳过分别统计；组装器 selected/rejected 与报告一致性验证分开。Provider 请求
+次数 **N/A**，不能用工具数推算。Agent 状态和报告完整性独立，不展示未记录的 Token/费用。
+
+详细模式采集时使用参数/结果字段允许列表，省略自由查询、模型 prompt/response/推理、
+headers 和完整 Provider payload。嵌套敏感字段、配置密钥、含凭据 URL、敏感路径在
+进入内存/详细模式 JSONL 前删除或脱敏；原始异常变为固定类别。未知参数字段显示省略
+数量；UI adapter 再做防御性处理，动态 HTML 沿用转义。
+上限为 512 事件、240 字符文本、40 个列表元素、48 个字典字段、6 层嵌套、8192 字符
+投影 payload、2,000,000 字符结果检查范围。超限/失败明确显示 incomplete，保留计数
+不冒充完整总数；大型 bars/新闻内容只保留条数摘要。无持久化存储、全局 Collector、
+跨 Session 缓存或新服务。
+
+Adapter 冻结普通可 JSON 序列化副本，不把原始 State、messages 或 Collector 放入 Session。
+展示前验证 ticker/mode/provider/run/result 绑定；新提交清除旧结果与 Trace，新失败
+不能显示旧成功。rerun、标签、expander 和图表范围不请求研究；原有 Real 逐次确认及
+API Key 检查继续生效。
+
+### 实际验证
+
+**2026-12-18 在 Downloads 实际仓库完成最终验证**，复用 Python 3.12.8、pytest 9.2.0、
+Streamlit 1.67.0、Plotly 6.9.0；未安装依赖。中断临时文件已不在，仅剩虚拟环境链接。
+从本会话 25 条公开工具调用恢复原有 30 个文件修改块，保留实现、原始 Prompt、失败
+记录及旧日志全部 280,401 字节前缀。恢复补丁与此前同为 173,523 字节，同步后核对
+26 个文件与工作副本一致；无关基线文件未改变。
+
+恢复复核修正了两项仅涉及新 Trace 的问题，均先用测试复现失败：工具执行失败被重复
+记为请求拒绝，并使用了最后一个请求 ID；无效补充标量证据清为空值后仍可能显示 linked。
+分别删除重复事件、复用已有有限数字展示校验；保留原错误处理。NaN/Inf/布尔/非数值
+显示 unconfirmed，实际引用保留用于审计，正常缺失值仍为 unavailable。
+
+| 实际仓库验证 | 真实结果 |
+| --- | --- |
+| 恢复后 Agent/Tools/Providers/Reporting/UI 定向集 | 543 passed，27.30 秒 |
+| 新增重复拒绝事件回归，修复前 | 1 failed，0.48 秒 |
+| 删除重复事件后定向集 | 544 passed，20.62 秒 |
+| 首次完整测试集 | 709 passed，39.69 秒 |
+| 新增无效补充证据回归，修复前 | 4 failed、31 deselected，0.61 秒 |
+| 最终 Trace / provenance / trace AppTest 三文件 | 59 passed，6.60 秒 |
+| 最终完整测试集 | **713 passed、0 failed、0 skipped**，41.03 秒 |
+| `compileall -q app tests web` | 退出码 0 |
+| `git diff --check` | 退出码 0，无空白错误 |
+| Streamlit 本机启动、健康端点与首页 | HTTP 200 / 200；健康正文 `ok` |
+
+原工作副本的失败（3 项旧 UI 断言、1 项未固定 Mock 新闻时间）及修复均保留在 Codex 日志。
+首次本机启动被沙箱 socket 权限阻止，获准本地启动后成功。一条诊断读取命令将全部
+provenance 都当作历史数据，出现 `KeyError: requested_period`；限定五个历史工具后
+成功读取已保存结果，没有再次执行 Agent 或请求 Provider。这些属于验收辅助命令/
+环境问题，未被掩饰为测试通过，也未因此修改生产代码。
+
+实际命令（均在实际仓库；完整定向命令见日志）：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_observability.py tests/test_input_provenance.py tests/test_streamlit_trace.py -v -p no:cacheprovider
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -v -p no:cacheprovider
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python examples/evaluate.py --suite benchmark --output-dir /tmp/stockmind-p4b3-benchmark
+PYTHONPYCACHEPREFIX=/tmp/stockmind-p4b3-pycache .venv/bin/python -m compileall -q app tests web
+git diff --check
+```
+
+Benchmark **仅执行一次**，状态 `completed_with_unsupported`：P2-A 完成 12/12、
+grounding 12/12、macro precision/recall/F1 均 1.0；P2-B 为 11 pass / 0 fail /
+1 unsupported，安全终止 10/10、恢复 7/8、安全违规 0。END checkpoint 恢复的
+unsupported 继续计入恢复率分母。JSON/Markdown 位于 `/tmp/stockmind-p4b3-benchmark/`，
+是本地临时产物，不提交。本次未出现间歇失败，不代表已查明或解决历史不稳定，也不
+构成详细 Trace 的性能预算验证。Evaluation 使用旧事件模式，详细采集由独立 Workflow/
+UI 回归及下述 Demo 验证。
+
+**本次重新执行的 AAPL Demo：**Run `9f7e5ed483a3`，实测 **37.348833 ms**，
+Agent `finished`、报告 `partial`、终止原因 `finished`。15 次尝试、15 次工具返回、
+0 失败/超时/拒绝/跳过、1 项 unavailable（DCF）、15 条 observations、组装器选择 15、
+拒绝 0、74 个事件。5 次模型调用均为 **Scripted Demo**，不是付费模型或自主决策。
+Provider 请求计数仍为 N/A。临时验收脚本禁止真实模型/Provider 工厂及 socket 连接；
+实际记录六次 Mock 历史取数，口径对照渲染没有增加取数。
+
+实际请求开始顺序：
+`get_historical_prices → search_company_news → get_stock_price → get_income_statement
+→ get_cash_flow → get_balance_sheet → calculate_pe → calculate_ev_ebitda
+→ calculate_fcf_yield → calculate_dcf → calculate_ma → calculate_rsi → calculate_macd
+→ calculate_volatility → calculate_drawdown`。
+并发任务实际完成顺序另在 Timeline 中保留。
+
+| 历史工具 | 请求 | 取得日期 / 条数 | 实际 Close 输入 |
+| --- | --- | --- | --- |
+| MA20 | 3mo | 2026-09-20–2026-12-18 / 90 | 2026-11-29–2026-12-18 / 20 |
+| RSI14 | 6mo | 2026-06-22–2026-12-18 / 180 | 全部 180 |
+| MACD | 6mo | 2026-06-22–2026-12-18 / 180 | 全部 180 |
+| 年化波动率 | 1y | 2025-12-19–2026-12-18 / 365 | 全部 365 |
+| 回撤 | 1y | 2025-12-19–2026-12-18 / 365 | 全部 365 |
+
+这些均为 Mock 合成日期/数据，频率 1d，货币、复权和成交量单位继续 unknown。
+参数和三个 scope 的完整指纹保存在 `/tmp/stockmind-p4b3-demo/trace.json` 与
+`summary.json`，同目录有 `report.json`、`report.md`。临时文件可能失效，本节保留验收
+摘要。价格关联 `observations[2]:get_stock_price` 与
+`9f7e5ed483a3:step:2:request:0:attempt:1`；最大回撤关联
+`observations[14]:calculate_drawdown` 与 `9f7e5ed483a3:step:4:request:4:attempt:1`。
+现有五项报告证据检查均通过。报告最大回撤 1y 为 29.9275%，图表 6mo 回撤幅度为
+26.4423%，保留独立口径。MA 最后 20 个 Close、RSI/MACD 的 Close 历史在本次与图表
+吻合，不能推导所有 Real Provider 快照一致。
+
+兼容性：TraceEvent 可选字段、详细模式 observation metadata 属于新增字段；五个工具
+结果增加 `input_provenance`，严格拒绝未知 JSON 字段的外部消费者可能需要适配。
+报告 Schema、Providers、金融公式、工具窗口、依赖、Evaluation 评分及超时均不变。
+旧可选原始日志不在新 UI 脱敏模式保护范围内。有界哈希/投影仍有 CPU 和内存开销，
+尚未验证真实 Provider 延迟、负载或付费模型性能。HTTP/AppTest **不等于**浏览器视觉
+验收，新分区交互、响应式布局仍待人工 Review。
+
+限制：未完成 P3-E/真实 LLM E2E、A 股历史真实验收及新视图浏览器人工验收；无底层
+Provider 请求计数、独立真实性/完整重放保证、流式或历史 Trace 存储。既有 Benchmark
+间歇超时根因未确认，预算/评分不变。END timeout checkpoint 恢复仍 unsupported。
+未进入 P4-C/P5/部署。
+
+人工步骤：`python -m streamlit run app/ui/streamlit_app.py`；运行 AAPL Demo，检查第七
+分区、finished/partial 独立状态、真实 Call ID、计数、Timeline、工具详情及证据/provenance。
+检查 1y/6mo 风险口径、输入变化清理、交互不重复运行、无 Key Real 阻断、窄屏滚动与
+深色主题可读性。无需付费请求。
+
 ## 图表与报告一致性审计（P4-B2.1）
 
 2026-11-30：原有 15 个 P4-B2 未提交文件与上次同步清单 SHA-256 全部一致，完整保留。

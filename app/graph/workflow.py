@@ -18,6 +18,7 @@ import json
 import random
 import time
 from dataclasses import dataclass
+from functools import partial
 from datetime import datetime, timezone
 from typing import Any
 
@@ -28,7 +29,7 @@ from langgraph.graph import END, StateGraph
 
 from app.agents.prompts import get_system_prompt
 from app.graph.state import StockAgentState
-from app.observability.tracing import TraceCollector
+from app.observability.tracing import TraceCollector, record_trace
 from app.reporting.assembler import build_grounded_report
 from app.schemas.report import StockResearchReport
 from app.tools.base import ProviderRateLimitError, tool_call_signature
@@ -130,6 +131,7 @@ def _make_agent_node(
         llm_with_tools = llm
 
     async def agent_node(state: StockAgentState) -> dict[str, Any]:
+        trace = partial(record_trace, tracer, run_id=state.get("metadata", {}).get("trace_run_id", tracer.run_id))
         iteration = state.get("iteration_count", 0) + 1
         updates: dict[str, Any] = {"iteration_count": iteration}
 
@@ -138,7 +140,7 @@ def _make_agent_node(
                 "Research stopped after reaching the maximum number of iterations. "
                 "The answer below is based on the evidence collected so far."
             )
-            tracer.record(
+            trace(
                 event_type="agent_step",
                 agent_step=iteration,
                 final_status="max_iterations",
@@ -154,7 +156,7 @@ def _make_agent_node(
             llm_timeout = _bounded_timeout(config.llm_timeout_seconds, state)
         except TimeoutError:
             error = _timeout_error("run_timeout")
-            tracer.record(event_type="agent_step", agent_step=iteration, error=error, final_status="timeout")
+            trace(event_type="agent_step", agent_step=iteration, error=error, final_status="timeout")
             return {
                 **updates,
                 "messages": [AIMessage(content="Run deadline reached; returning verified evidence only.")],
@@ -163,6 +165,7 @@ def _make_agent_node(
             }
 
         start = time.perf_counter()
+        trace(detail=True, event_type="model_start", agent_step=iteration, status="started")
         try:
             response = await asyncio.wait_for(
                 llm_with_tools.ainvoke(_build_agent_messages(state, config.language)),
@@ -170,13 +173,14 @@ def _make_agent_node(
             )
             latency_ms = (time.perf_counter() - start) * 1000.0
         except asyncio.CancelledError:
+            trace(detail=True, event_type="model_cancelled", agent_step=iteration, status="cancelled", latency_ms=(time.perf_counter() - start) * 1000.0)
             raise
         except TimeoutError:
             error = _timeout_error(
                 "run_timeout" if (_remaining_run_seconds(state) or 0.0) <= 0 else "llm_timeout"
             )
             latency_ms = (time.perf_counter() - start) * 1000.0
-            tracer.record(
+            trace(
                 event_type="agent_step", agent_step=iteration, latency_ms=latency_ms,
                 error=error, final_status="timeout",
             )
@@ -189,7 +193,7 @@ def _make_agent_node(
         except Exception as exc:  # LLM outage -> degrade gracefully
             error = f"{type(exc).__name__}: {exc}"
             latency_ms = (time.perf_counter() - start) * 1000.0
-            tracer.record(
+            trace(
                 event_type="agent_step",
                 agent_step=iteration,
                 latency_ms=latency_ms,
@@ -208,7 +212,7 @@ def _make_agent_node(
                 "status": "error",
             }
 
-        tracer.record(
+        trace(
             event_type="agent_step",
             agent_step=iteration,
             latency_ms=latency_ms,
@@ -242,33 +246,44 @@ def _make_tools_node(
     tool_map = {tool.name: tool for tool in tools}
 
     async def _run_tool_with_retry(
-        tool: BaseTool, args: dict[str, Any], agent_step: int, state: StockAgentState
-    ) -> tuple[str | None, str | None]:
+        tool: BaseTool, args: dict[str, Any], agent_step: int, state: StockAgentState,
+        call_id: str, request_id: str,
+    ) -> tuple[str | None, str | None, str | None]:
+        trace = partial(record_trace, tracer, run_id=state.get("metadata", {}).get("trace_run_id", tracer.run_id))
         last_error: str | None = None
         for attempt in range(config.tool_retries + 1):
             retry_allowed = True
             try:
                 tool_timeout = _bounded_timeout(config.tool_timeout_seconds, state)
             except TimeoutError:
-                return None, _timeout_error("run_timeout")
+                trace(detail=True, event_type="tool_not_started", tool_name=tool.name, tool_call_id=call_id, execution_id=request_id, status="deadline", error="run_timeout")
+                return None, _timeout_error("run_timeout"), None
+            execution_id = f"{request_id}:attempt:{attempt + 1}"
             start = time.perf_counter()
+            trace(detail=True, event_type="tool_start", agent_step=agent_step, tool_name=tool.name,
+                  tool_call_id=call_id, execution_id=execution_id, attempt=attempt + 1, tool_input=args, status="started")
             try:
                 raw = await _ainvoke_tool_with_timeout(tool, args, tool_timeout)
                 output = _stringify(raw)
-                tracer.record(
-                    event_type="tool_call",
+                trace(
+                    event_type="tool_call", tool_call_id=call_id, execution_id=execution_id, attempt=attempt + 1, status="completed",
                     agent_step=agent_step,
                     tool_name=tool.name,
                     tool_input=args,
                     tool_output=output,
                     latency_ms=(time.perf_counter() - start) * 1000.0,
                 )
-                return output, None
+                return output, None, execution_id
             except asyncio.CancelledError:
+                trace(detail=True, event_type="tool_cancelled", tool_name=tool.name, tool_call_id=call_id,
+                      execution_id=execution_id, status="cancelled", latency_ms=(time.perf_counter() - start) * 1000.0)
                 raise
             except TimeoutError:
                 if (_remaining_run_seconds(state) or 0.0) <= 0:
-                    return None, _timeout_error("run_timeout")
+                    trace(detail=True, event_type="tool_timeout", tool_name=tool.name, tool_call_id=call_id,
+                          execution_id=execution_id, status="timeout", error="run_timeout",
+                          latency_ms=(time.perf_counter() - start) * 1000.0)
+                    return None, _timeout_error("run_timeout"), None
                 last_error = _timeout_error("tool_timeout")
             except ProviderRateLimitError as exc:
                 last_error = f"{type(exc).__name__}: {tool.name}: {exc}"
@@ -276,8 +291,8 @@ def _make_tools_node(
             except Exception as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
 
-            tracer.record(
-                event_type="tool_call",
+            trace(
+                event_type="tool_call", tool_call_id=call_id, execution_id=execution_id, attempt=attempt + 1, status="failed",
                 agent_step=agent_step,
                 tool_name=tool.name,
                 tool_input=args,
@@ -290,17 +305,19 @@ def _make_tools_node(
                 remaining = _remaining_run_seconds(state)
                 delay = _backoff_delay(attempt, config)
                 if remaining is not None and remaining <= delay:
-                    return None, _timeout_error("run_timeout")
+                    return None, _timeout_error("run_timeout"), None
                 await asyncio.sleep(delay)
-        tracer.record(
+        trace(
             event_type="tool_result",
             agent_step=agent_step,
             tool_name=tool.name,
             error=last_error,
         )
-        return None, last_error
+        return None, last_error, None
 
     async def tools_node(state: StockAgentState) -> dict[str, Any]:
+        trace_run_id = state.get("metadata", {}).get("trace_run_id", tracer.run_id)
+        trace = partial(record_trace, tracer, run_id=trace_run_id)
         last = state.get("messages", [])[-1] if state.get("messages") else None
         calls = getattr(last, "tool_calls", None) or []
         agent_step = state.get("iteration_count", 0)
@@ -314,9 +331,10 @@ def _make_tools_node(
         state_ticker = str(state.get("ticker") or "").strip().upper()
 
         # Jobs that actually need to be executed (concurrently).
-        jobs: list[tuple[str, str, BaseTool, dict[str, Any]]] = []
+        jobs: list[tuple[str, str, BaseTool, dict[str, Any], str]] = []
 
-        for call in calls:
+        for ordinal, call in enumerate(calls):
+            request_id = f"{trace_run_id}:step:{agent_step}:request:{ordinal}"
             name = call.get("name", "")
             args = call.get("args") or {}
             call_id = call.get("id") or f"call_{agent_step}_{len(tool_messages)}"
@@ -335,8 +353,8 @@ def _make_tools_node(
                         name=name,
                     )
                 )
-                tracer.record(
-                    event_type="tool_skipped", agent_step=agent_step,
+                trace(
+                    event_type="tool_skipped", agent_step=agent_step, tool_call_id=call_id, execution_id=request_id, status="skipped", metadata={"reason": "duplicate request signature"},
                     tool_name=name, tool_input=args, tool_output=skipped,
                 )
                 continue
@@ -351,6 +369,7 @@ def _make_tools_node(
                     f"Ticker mismatch for {name!r}: requested {requested_ticker!r}, "
                     f"but this single-stock run is for {state_ticker!r}."
                 )
+                trace(detail=True, event_type="tool_rejected", agent_step=agent_step, tool_name=name, tool_input=args, tool_call_id=call_id, execution_id=request_id, status="rejected", error=error)
                 errors.append(error)
                 tool_messages.append(
                     ToolMessage(content=json.dumps({"error": error}), tool_call_id=call_id, name=name)
@@ -359,20 +378,22 @@ def _make_tools_node(
             tool = tool_map.get(name)
             if tool is None:
                 error = f"Unknown tool requested: {name!r}"
+                trace(detail=True, event_type="tool_rejected", agent_step=agent_step, tool_name=name, tool_input=args, tool_call_id=call_id, execution_id=request_id, status="rejected", error=error)
                 errors.append(error)
                 tool_messages.append(
                     ToolMessage(content=json.dumps({"error": error}), tool_call_id=call_id, name=name)
                 )
                 continue
 
-            jobs.append((call_id, name, tool, args))
+            jobs.append((call_id, name, tool, args, request_id))
 
         results = await asyncio.gather(
-            *(_run_tool_with_retry(tool, args, agent_step, state) for _, _, tool, args in jobs)
+            *(_run_tool_with_retry(tool, args, agent_step, state, call_id, request_id) for call_id, _, tool, args, request_id in jobs)
         )
 
-        for (call_id, name, _, args), (output, error) in zip(jobs, results):
+        for (call_id, name, _, args, _), (output, error, execution_id) in zip(jobs, results):
             if error:
+                # The actual failed attempt was already traced in the executor.
                 errors.append(error)
                 tool_messages.append(
                     ToolMessage(
@@ -388,8 +409,12 @@ def _make_tools_node(
                         "args": args,
                         "result": output,
                         "timestamp": _utc_now_iso(),
+                        **({"trace_run_id": trace_run_id, "tool_call_id": call_id, "execution_id": execution_id} if tracer.detailed else {}),
                     }
                 )
+                trace(detail=True, event_type="observation_recorded", tool_name=name, tool_call_id=call_id,
+                      execution_id=execution_id, status="pending_validation",
+                      observation_ref=f"observations[{len(state.get('observations', [])) + len(observations) - 1}]:{name}")
                 tool_messages.append(ToolMessage(content=output, tool_call_id=call_id, name=name))
 
         timed_out = any(error and error.startswith("run_timeout") for error in errors)
@@ -432,11 +457,13 @@ def _no_data_report(ticker: str, language: str, errors: list[str]) -> StockResea
     )
 
 
-def _grounded_or_no_data_report(state: StockAgentState, ticker: str) -> StockResearchReport:
+def _grounded_or_no_data_report(state: StockAgentState, ticker: str, *, audit=None) -> StockResearchReport:
     """Return only a report assembled from valid observations, or an honest no-data report."""
     try:
-        grounded = build_grounded_report(state, state.get("language", "en"))
+        grounded = build_grounded_report(state, state.get("language", "en"), **({"audit": audit} if audit is not None else {}))
     except Exception as exc:
+        if audit is not None:
+            audit["assembly_failed"] = True
         errors = state.get("errors", []) + [f"Grounded report assembly failed: {type(exc).__name__}: {exc}"]
         return _no_data_report(ticker, state.get("language", "en"), errors)
     if grounded is not None:
@@ -446,12 +473,20 @@ def _grounded_or_no_data_report(state: StockAgentState, ticker: str) -> StockRes
 
 def _make_finalize_node(tracer: TraceCollector):
     async def finalize_node(state: StockAgentState) -> dict[str, Any]:
+        trace = partial(record_trace, tracer, run_id=state.get("metadata", {}).get("trace_run_id", tracer.run_id))
+        audit = {"selected": {}, "fields": {}, "observe": lambda **kw: trace(detail=True, **kw)} if tracer.detailed else None
+        trace(detail=True, event_type="assembly_start", status="started")
         start = time.perf_counter()
-        report = _grounded_or_no_data_report(state, _infer_ticker(state))
+        report = _grounded_or_no_data_report(state, _infer_ticker(state), **({"audit": audit} if audit is not None else {}))
         report = report.model_copy(update={"generated_at": _precise_now_iso()})
         # Producing a safe report does not turn a failed/limited run into success.
         status = state.get("status", "finished")
         updates: dict[str, Any] = {"final_output": report, "status": status}
+        if audit is not None:
+            audit.pop("observe", None)
+            updates["metadata"] = {**state.get("metadata", {}), "report_evidence": audit}
+            if audit.get("assembly_failed"):
+                trace(detail=True, event_type="assembly_failed", status="failed", error="report assembly failed")
         error = None
         # Safe local assembly still runs after a timeout. Never turn an expired
         # run into success merely because no additional LLM call is needed.
@@ -460,8 +495,8 @@ def _make_finalize_node(tracer: TraceCollector):
             error = _timeout_error("run_timeout")
             updates["errors"] = state.get("errors", []) + [error]
             updates["status"] = "timeout"
-        tracer.record(
-            event_type="finalize",
+        trace(
+            event_type="finalize", status="failed" if audit and audit.get("assembly_failed") else "completed",
             latency_ms=(time.perf_counter() - start) * 1000.0,
             final_status=updates["status"],
             error=error,

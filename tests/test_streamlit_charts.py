@@ -77,11 +77,11 @@ def test_demo_graph_produces_charts_with_no_extra_requests_on_display_changes(mo
     comparison_before = comparison_rows(first, first.history)
     assert "Report request: 1y" in text(app)
     assert "Different requested windows" in text(app)
-    assert "same input history unconfirmed" in text(app)
+    assert "recorded Close calculation input fingerprints match" in text(app)
     assert "Normalized history SHA-256" in text(app)
     basis_text = "\n".join(e.value for e in app.get("text"))
     assert "Report metric basis:" in basis_text and "Chart calculation basis: 6mo" in basis_text
-    assert "actual dates / input history fingerprint unavailable" in basis_text
+    assert "365 bars" in basis_text and "calculation inputs: 365 Close values" in basis_text
     assert first.history.bars[0].date in basis_text and first.history.bars[-1].date in basis_text
     assert figures(app)[0]["data"][0]["type"] == "candlestick"
     assert len(figures(app)[0]["data"][0]["x"]) == 180
@@ -89,7 +89,7 @@ def test_demo_graph_produces_charts_with_no_extra_requests_on_display_changes(mo
     assert all("Synthetic data" in f["layout"]["meta"]["data_label"] for f in figures(app))
     # Plotly events ignored; tabs are presentation-only. AppTest cannot click
     # client-side tabs or hover/zoom; we verify their data and ordinary reruns.
-    assert len(app.tabs) == 6
+    assert len(app.tabs) == 7 and app.tabs[-1].label == "Agent Execution"
     assert all(not element.proto.selection_mode for element in app.get("plotly_chart"))
     original_history_calls = list(histories)
     for label in ("1M", "3M", "6M", "All Available"):

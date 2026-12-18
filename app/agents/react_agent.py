@@ -18,7 +18,7 @@ from app.graph.checkpoint import build_checkpointer
 from app.graph.state import StockAgentState, create_initial_state
 from app.graph.workflow import AgentConfig, build_agent_graph
 from app.models.providers import get_chat_model
-from app.observability.tracing import TraceCollector
+from app.observability.tracing import TraceCollector, record_trace
 from app.schemas.report import StockResearchReport
 from app.tools import build_tools, get_data_provider
 
@@ -114,6 +114,8 @@ class StockMindAgent:
         meta = dict(metadata or {})
         run_id = self.tracer.start_run(user_query)
         meta.setdefault("run_id", run_id)
+        if self.tracer.detailed:
+            meta["trace_run_id"] = run_id
         meta["run_deadline_monotonic"] = time.monotonic() + self.config.run_timeout_seconds
 
         state = create_initial_state(
@@ -124,12 +126,24 @@ class StockMindAgent:
             metadata=meta,
         )
         config = self._config(thread_id or run_id)
-        result = await self.graph.ainvoke(state, config=config)
-        self.tracer.record(
+        try:
+            result = await self.graph.ainvoke(state, config=config)
+        except asyncio.CancelledError:
+            record_trace(self.tracer, detail=True, run_id=run_id, event_type="run_cancelled",
+                         final_status="cancelled", status="cancelled", latency_ms=self.tracer.total_latency_ms())
+            self.tracer.close(run_id)
+            raise
+        except Exception:
+            record_trace(self.tracer, detail=True, run_id=run_id, event_type="run_failed",
+                         final_status="error", status="failed", error="execution_error", latency_ms=self.tracer.total_latency_ms())
+            self.tracer.close(run_id)
+            raise
+        record_trace(self.tracer, run_id=run_id,
             event_type="run_end",
             latency_ms=self.tracer.total_latency_ms(),
             final_status=result.get("status"),
         )
+        self.tracer.close(run_id)
         return result
 
     async def ainvoke(

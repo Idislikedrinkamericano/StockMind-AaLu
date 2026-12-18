@@ -7,17 +7,17 @@ than merged. Indicators are computed once over the complete validated history.
 from __future__ import annotations
 
 import calendar
-import hashlib
 import json
 import math
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
 import numpy as np
 
 from app.tools import analysis
+from app.tools.provenance import FINGERPRINT_VERSION, history_fingerprint
 from app.tools.providers import normalize_stock_symbol
 from app.ui.formatting import finite_number
 
@@ -78,23 +78,13 @@ class ChartHistory:
             "observed_end": self.bars[-1].date if self.bars else None,
             "currency": self.currency or "unknown", "adjustment_basis": self.adjustment_basis or "unknown",
             "volume_unit": self.volume_unit or "unknown", "source_note": self.source_note,
+            "fingerprint_algorithm": FINGERPRINT_VERSION,
             "history_sha256": self.fingerprint, "close_sha256": self.close_fingerprint,
             "fingerprint_basis": "SHA-256 of normalized retained bars, sorted by date; excludes retrieval time. Not a provider attestation.",
             "bar_count": len(self.bars), "status": self.status, "reason": self.reason,
             "warnings": list(self.warnings),
             "derivation": "Computed from observed history only; report values are unchanged. MA20; Wilder RSI14; MACD 12/26/9 with first-price EMA initialization.",
         }
-
-
-def history_fingerprint(bars: tuple[HistoryBar, ...], *, close_only: bool = False) -> str:
-    """Hash normalized chart input, not metadata or a guessed scalar-tool history.
-
-    Sorted-key compact JSON; full bars use date/open/high/low/close/volume,
-    Close-only uses [date, float(close)]. Invalid OHLC/volume already withheld
-    by extraction remain null. No timestamps, run IDs or provider defaults.
-    """
-    values = [[b.date, float(b.close)] for b in bars] if close_only else [asdict(b) for b in bars]
-    return hashlib.sha256(json.dumps(values, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 def _text(value: Any, limit: int = 300) -> str | None:

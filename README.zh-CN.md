@@ -192,18 +192,28 @@ Mock Provider 及完整 LangGraph 工作流，无需 Key，也不发送真实请
 更改配置后重启。在 Research Controls 选择 yfinance 或 AkShare，A 股代码必须选择 AkShare。
 在可折叠侧栏的 **Advanced Settings** 查看模型及执行上限，**每次运行都确认**潜在费用后点击按钮。缺少配置时阻断执行，不回退至 Mock。
 
-工作区分为 Overview、Market、Technical、Financials & Valuation、Risk 和 Sources & Evidence。
+工作区分为 Overview、Market、Technical、Financials & Valuation、Risk、Sources & Evidence
+和 **Agent Execution**。
 卡片展示已有价格、历史收益、RSI、P/E、波动率和回撤；财务数值使用 K/M/B/T，不推测币种。
 完整 Markdown 和 JSON 放在独立展开区。数据获取时间与行情 `as_of` 分开显示，已知时区的
 时刻统一显示 UTC，缺失值保持 `N/A`。结果仅保留在当前会话；修改输入清除旧报告，普通 rerun 不会
 再次提交。限流、超时、部分数据均明确披露。
+
+**Agent Execution：**运行结束后查看实测耗时、独立的 Agent/报告状态、实际执行时间线及
+每次工具尝试。Sources & Evidence 将报告字段关联至组装器实际选择的 observation 和
+执行 ID，并展示历史输入 provenance。工具返回成功不代表证据有效，Agent finished 仍可
+返回 partial 报告。重试、unavailable、拒绝、限流和超时分别显示；Provider 请求次数及
+未记录的 Token/费用保持 N/A。记录经过脱敏、有容量上限且仅属于当前 Session，截断会
+明确提示。展开检查面板、切换标签或范围不增加请求。这是**运行后查看**，不是实时流式
+监控。详见[可观测性设计与限制](docs/engineering-notes.zh-CN.md#agent-可观测性与证据链p4-b3)。
 
 **金融图表：**Market 展示观测 OHLC K 线（OHLC 不完整则显示 Close 曲线）、可用成交量和
 MA20；Technical 展示 Wilder RSI14、MACD 12/26/9 及价格收益；Risk 展示历史回撤。
 All Available / 1M / 3M / 6M 控件仅裁剪已经取得的观测，显示实际日期并披露覆盖不足。
 指标先在完整已取得历史上计算，再裁剪展示；可能与采用不同窗口的报告指标不同。
 Risk 和 Sources & Evidence 展示各指标请求窗口、观测引用，以及图表日期与数据指纹。
-标量工具未保留输入 bars，数值相同不代表已确认同一快照；未知输入日期保持 unavailable。
+新标量观测保留实际输入日期和分范围指纹，不复制 bars。具备真实执行关联的 Close 指纹
+匹配可确认计算输入；仅数值相同不能确认。旧观测或不完整来源继续标为 unconfirmed。
 正回撤幅度与负回撤曲线明确区分。切换范围不会额外调用 Agent、LLM 或 Provider。
 
 `ui` 依赖包含 `plotly>=6.9,<7`（已测试 6.9.0）。Demo 图表复用现有 Mock 观测，明确标注
@@ -212,9 +222,9 @@ Risk 和 Sources & Evidence 展示各指标请求窗口、观测引用，以及�
 报价币种。财务/估值历史及滚动波动率不可用；单期卡片和缺失 DCF 的处理保持不变。
 支持日期型历史，最多 2,000 条，不重采样。历史缺失或无效时显示不可用，不补造图表。
 
-本阶段不宣称真实 LLM 网页验收、实时 Agent Trace、部署或生产级多用户能力。
+本阶段不宣称真实 LLM 网页验收、流式 Agent Trace、部署或生产级多用户能力。
 用户已人工确认 AAPL Demo 的 K 线、成交量、MA20、回撤、深色主题、Mock 标识和无 Key
-Real 阻断；新增口径说明及其余浏览器交互仍待人工 Review。详见
+Real 阻断；P4-B3 执行/证据视图及其余浏览器交互仍待人工 Review。详见
 [一致性审计](docs/engineering-notes.zh-CN.md#图表与报告一致性审计p4-b21) 及
 [图表架构](docs/engineering-notes.zh-CN.md#金融可视化p4-b2)，保留尚未解决的 Benchmark 间歇超时记录。
 
